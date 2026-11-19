@@ -1,6 +1,6 @@
 # Learning notes: building a Raft KV store and trying to break it
 
-This is the walk-through behind Mbooloo, in the order things matter when you
+This is the walk-through behind Mbolo, in the order things matter when you
 build one. Each section ends with where to look in the code. Numbers quoted
 here come from `bench/results/` (render them with `scripts/render_tables.py`).
 
@@ -151,7 +151,7 @@ Both are "it looks like one copy", but about different things.
   began, the read must see it (or something newer).
 - *Strict serializability* is both.
 
-Mbooloo promises linearizable get/put/cas per key. That's what the checker
+Mbolo promises linearizable get/put/cas per key. That's what the checker
 verifies.
 
 **Exactly-once effects.** A client that times out does not know whether its
@@ -350,7 +350,7 @@ Raft offers two ways out (thesis chapter 4):
   of the old *and* of the new set. General, but more code.
 - **Single-server changes**: add or remove one voter at a time. Any majority
   of {old} and any majority of {old plus or minus one} overlap, so no
-  intermediate state is needed. This is what Mbooloo implements.
+  intermediate state is needed. This is what Mbolo implements.
 
 Rules, in `src/raft/mod.rs` (`propose_conf_change`, `refresh_conf`):
 

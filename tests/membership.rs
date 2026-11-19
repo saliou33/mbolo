@@ -1,8 +1,8 @@
 //! Real processes: start voters {1,2,3} with node 4 running outside the
 //! configuration, add 4, then remove the current leader while writing.
-use mbooloo::client::Client;
-use mbooloo::kv::{Op, OpResult};
-use mbooloo::raft::ConfChange;
+use mbolo::client::Client;
+use mbolo::kv::{Op, OpResult};
+use mbolo::raft::ConfChange;
 use std::process::{Child, Command};
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ fn spawn(i: u64, base: u16, dir: &std::path::Path) -> Child {
         .map(|j| format!("{j}=127.0.0.1:{}", base + j as u16))
         .collect::<Vec<_>>()
         .join(",");
-    Command::new(env!("CARGO_BIN_EXE_mbooloo-node"))
+    Command::new(env!("CARGO_BIN_EXE_mbolo-node"))
         .args([
             "--id",
             &i.to_string(),
@@ -27,7 +27,7 @@ fn spawn(i: u64, base: u16, dir: &std::path::Path) -> Child {
         .unwrap()
 }
 
-async fn wait_for<F: Fn(&mbooloo::net::NodeStatus) -> bool>(
+async fn wait_for<F: Fn(&mbolo::net::NodeStatus) -> bool>(
     addrs: &[String],
     node: u64,
     f: F,
@@ -47,7 +47,7 @@ async fn wait_for<F: Fn(&mbooloo::net::NodeStatus) -> bool>(
 #[tokio::test(flavor = "multi_thread")]
 async fn add_voter_then_remove_leader() {
     let base = 18_400 + (std::process::id() % 200) as u16 * 3;
-    let dir = std::env::temp_dir().join(format!("mbooloo-mem-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mbolo-mem-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut nodes: Vec<Child> = (1..=4).map(|i| spawn(i, base, &dir)).collect();
     let addrs: Vec<String> = (1..=4)

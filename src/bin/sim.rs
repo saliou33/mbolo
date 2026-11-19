@@ -1,15 +1,15 @@
-//! Simulation runner: `mbooloo-sim --seeds 0..1000 --threads 4`,
-//! `mbooloo-sim --seed 17 --trace` to replay one seed.
-use mbooloo::raft::Bugs;
-use mbooloo::server::ReadMode;
-use mbooloo::sim::{MS, SimConfig, SimResult, run_seed};
+//! Simulation runner: `mbolo-sim --seeds 0..1000 --threads 4`,
+//! `mbolo-sim --seed 17 --trace` to replay one seed.
+use mbolo::raft::Bugs;
+use mbolo::server::ReadMode;
+use mbolo::sim::{MS, SimConfig, SimResult, run_seed};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: mbooloo-sim [--seed N | --seeds A..B] [--threads T] [--trace] [--read-mode log|readindex|lease]
+        "usage: mbolo-sim [--seed N | --seeds A..B] [--threads T] [--trace] [--read-mode log|readindex|lease]
                    [--duration-ms MS] [--drift F] [--no-crashes] [--no-partitions] [--json PATH]
                    [--bug forget-vote|commit-old-term|truncate-on-append|skip-log-check|read-without-quorum|long-lease|fsync-lies|unsafe-conf-change]
                    [--stop-on-failure] [--membership]"
@@ -138,7 +138,7 @@ fn main() {
                     let r = run_seed(configure(&o, seed));
                     if let Some(f) = &r.failure {
                         println!(
-                            "FAIL seed {seed}: {f}\n  replay: mbooloo-sim --seed {seed}{} --trace",
+                            "FAIL seed {seed}: {f}\n  replay: mbolo-sim --seed {seed}{} --trace",
                             replay_flags(&o)
                         );
                         if o.stop {

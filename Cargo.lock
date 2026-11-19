@@ -70,7 +70,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mbooloo"
+name = "mbolo"
 version = "0.1.0"
 dependencies = [
  "bincode",

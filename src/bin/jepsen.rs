@@ -2,14 +2,14 @@
 //! history while a nemesis kills nodes (SIGKILL) and cuts links through the
 //! proxy; the history is then checked for linearizability.
 //!
-//! mbooloo-jepsen --nodes 5 --runs 3 --duration-s 60 --out bench/results/jepsen-5.json
+//! mbolo-jepsen --nodes 5 --runs 3 --duration-s 60 --out bench/results/jepsen-5.json
 
-use mbooloo::check::{self, HistOp, Verdict};
-use mbooloo::client::Client;
-use mbooloo::harness::{Cluster, ClusterSpec};
-use mbooloo::kv::{Op, OpResult};
-use mbooloo::raft::ConfChange;
-use mbooloo::rng::Rng;
+use mbolo::check::{self, HistOp, Verdict};
+use mbolo::client::Client;
+use mbolo::harness::{Cluster, ClusterSpec};
+use mbolo::kv::{Op, OpResult};
+use mbolo::raft::ConfChange;
+use mbolo::rng::Rng;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -89,7 +89,7 @@ fn parse() -> Args {
             "--seed" => a.seed = val.parse().unwrap(),
             _ => {
                 eprintln!(
-                    "usage: mbooloo-jepsen [--nodes N] [--runs R] [--duration-s S] [--clients C] [--keys K] [--read-mode M] [--seed X] [--membership] [--out PATH]"
+                    "usage: mbolo-jepsen [--nodes N] [--runs R] [--duration-s S] [--clients C] [--keys K] [--read-mode M] [--seed X] [--membership] [--out PATH]"
                 );
                 std::process::exit(2)
             }
@@ -102,7 +102,7 @@ fn parse() -> Args {
 async fn run_once(a: &Args, run: u64) -> RunReport {
     let seed = a.seed * 1000 + run;
     let mut rng = Rng::new(seed);
-    let dir = std::env::temp_dir().join(format!("mbooloo-jepsen-{}-{run}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mbolo-jepsen-{}-{run}", std::process::id()));
     let mut cluster = Cluster::start(ClusterSpec {
         nodes: a.nodes,
         // Each run gets its own ports: proxy listeners of earlier runs live on.
@@ -314,7 +314,7 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
     rep.keys_checked = report.keys.len();
     rep.verdict = format!("{:?}", report.verdict());
     if report.verdict() == Verdict::Violation {
-        let p = std::env::temp_dir().join(format!("mbooloo-history-{seed}.json"));
+        let p = std::env::temp_dir().join(format!("mbolo-history-{seed}.json"));
         std::fs::write(&p, serde_json::to_string(&h).unwrap()).unwrap();
         eprintln!("VIOLATION: history saved to {}", p.display());
     }

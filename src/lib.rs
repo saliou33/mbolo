@@ -1,4 +1,4 @@
-//! Mbooloo: a replicated key-value store built on Raft.
+//! Mbolo: a replicated key-value store built on Raft.
 pub mod check;
 pub mod client;
 pub mod harness;

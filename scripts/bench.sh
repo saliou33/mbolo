@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --release --quiet
-B="./target/release/mbooloo-bench"
+B="./target/release/mbolo-bench"
 T=bench/results/throughput.jsonl; F=bench/results/failover.jsonl
 rm -f "$T" "$F"
 for rep in 1 2 3; do

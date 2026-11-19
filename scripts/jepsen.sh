@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --release --quiet
-J="./target/release/mbooloo-jepsen"
+J="./target/release/mbolo-jepsen"
 $J --nodes 3 --runs 3 --duration-s 60 --seed 1 --out bench/results/jepsen-3-readindex.json
 $J --nodes 5 --runs 3 --duration-s 60 --seed 2 --out bench/results/jepsen-5-readindex.json
 $J --nodes 5 --runs 2 --duration-s 60 --seed 3 --read-mode lease --out bench/results/jepsen-5-lease.json

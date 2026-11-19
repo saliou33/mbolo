@@ -1,7 +1,7 @@
 //! Real processes, real TCP, real fsync: start 3 nodes, write, kill -9 the
 //! leader, keep writing, restart it and check it catches up from its WAL.
-use mbooloo::client::Client;
-use mbooloo::kv::{Op, OpResult};
+use mbolo::client::Client;
+use mbolo::kv::{Op, OpResult};
 use std::process::{Child, Command};
 use std::time::Duration;
 
@@ -10,7 +10,7 @@ fn spawn(i: u64, base: u16, dir: &std::path::Path) -> Child {
         .map(|j| format!("{j}=127.0.0.1:{}", base + j as u16))
         .collect::<Vec<_>>()
         .join(",");
-    Command::new(env!("CARGO_BIN_EXE_mbooloo-node"))
+    Command::new(env!("CARGO_BIN_EXE_mbolo-node"))
         .args(["--id", &i.to_string(), "--peers", &peers])
         .args(["--client", &format!("127.0.0.1:{}", base + 100 + i as u16)])
         .args(["--data", dir.join(format!("n{i}")).to_str().unwrap()])
@@ -23,7 +23,7 @@ fn spawn(i: u64, base: u16, dir: &std::path::Path) -> Child {
 #[tokio::test(flavor = "multi_thread")]
 async fn kill_leader_and_recover() {
     let base = 17_400 + (std::process::id() % 200) as u16 * 3;
-    let dir = std::env::temp_dir().join(format!("mbooloo-it-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mbolo-it-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut nodes: Vec<Child> = (1..=3).map(|i| spawn(i, base, &dir)).collect();
     let addrs: Vec<String> = (1..=3)

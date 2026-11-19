@@ -1,5 +1,5 @@
 [package]
-name = "mbooloo"
+name = "mbolo"
 version = "0.1.0"
 edition = "2024"
 
@@ -11,7 +11,7 @@ serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["full"] }
 
 [[bin]]
-name = "mbooloo-sim"
+name = "mbolo-sim"
 path = "src/bin/sim.rs"
 
 [profile.release]
@@ -19,17 +19,17 @@ debug = 1
 overflow-checks = true
 
 [[bin]]
-name = "mbooloo-node"
+name = "mbolo-node"
 path = "src/bin/node.rs"
 
 [[bin]]
-name = "mbooloo-cli"
+name = "mbolo-cli"
 path = "src/bin/cli.rs"
 
 [[bin]]
-name = "mbooloo-jepsen"
+name = "mbolo-jepsen"
 path = "src/bin/jepsen.rs"
 
 [[bin]]
-name = "mbooloo-bench"
+name = "mbolo-bench"
 path = "src/bin/bench.rs"

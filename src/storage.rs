@@ -223,7 +223,7 @@ mod tests {
     use super::*;
 
     fn tmpdir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("mbooloo-test-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("mbolo-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
     }

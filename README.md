@@ -1,4 +1,4 @@
-# Mbooloo
+# Mbolo
 
 A replicated key-value store in Rust, built on Raft implemented from the
 paper (Ongaro and Ousterhout, extended version), and tested the way
@@ -7,7 +7,7 @@ consensus code against thousands of seeded fault schedules, and a
 Jepsen-style harness that kills real processes and cuts real TCP links while
 checking that client histories are linearizable.
 
-*Mbooloo* is Wolof for "together, as a group" (to be checked with a native
+*Mbolo* is Wolof for "together, as a group" (to be checked with a native
 speaker).
 
 - Raft core as a pure state machine: elections, pre-vote, check-quorum, log
@@ -33,10 +33,10 @@ simulator found in this code.
 ## Architecture
 
 ```
-            clients (mbooloo-cli, bench, jepsen)
+            clients (mbolo-cli, bench, jepsen)
                  |  TCP, length-prefixed bincode frames
                  v
- +--------------------------- mbooloo-node (tokio) ---------------------------+
+ +--------------------------- mbolo-node (tokio) ---------------------------+
  |  event loop: take every waiting event -> Server -> one fsync -> send       |
  |                                                                            |
  |   +---------------- Server (src/server.rs, no I/O) ---------------------+  |
@@ -222,21 +222,21 @@ Requires Rust 1.94+.
 cargo test --release                 # unit, simulator and process-level tests
 
 # simulator
-cargo run --release --bin mbooloo-sim -- --seeds 0..1000 --threads 4
-cargo run --release --bin mbooloo-sim -- --seed 18 --drift 0.5 --trace     # replay one seed
-cargo run --release --bin mbooloo-sim -- --seeds 0..2000 --bug read-without-quorum
+cargo run --release --bin mbolo-sim -- --seeds 0..1000 --threads 4
+cargo run --release --bin mbolo-sim -- --seed 18 --drift 0.5 --trace     # replay one seed
+cargo run --release --bin mbolo-sim -- --seeds 0..2000 --bug read-without-quorum
 scripts/sim_sweep.sh                 # the sweeps in the tables
 
 # a local cluster
 scripts/cluster.sh 3                 # nodes on 127.0.0.1:7001.., clients on :8001..
-C=./target/release/mbooloo-cli      # nodes default to :8001-8003, or set MBOOLOO_NODES
+C=./target/release/mbolo-cli      # nodes default to :8001-8003, or set MBOLO_NODES
 $C put city Dakar; $C get city; $C cas city Dakar Thies; $C status
 $C transfer 3                        # hand leadership to node 3
 scripts/cluster.sh stop
 
 # membership: start 4 nodes with voters {1,2,3}, then add node 4
 scripts/cluster.sh 4 --voters 1,2,3
-export MBOOLOO_NODES=127.0.0.1:8001,127.0.0.1:8002,127.0.0.1:8003,127.0.0.1:8004
+export MBOLO_NODES=127.0.0.1:8001,127.0.0.1:8002,127.0.0.1:8003,127.0.0.1:8004
 $C add 4; $C status; $C remove 1
 scripts/cluster.sh stop
 

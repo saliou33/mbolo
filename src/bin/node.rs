@@ -1,17 +1,17 @@
-//! A Mbooloo node: the same `Server` the simulator runs, driven by tokio.
+//! A Mbolo node: the same `Server` the simulator runs, driven by tokio.
 //!
-//! mbooloo-node --id 1 --peers 1=127.0.0.1:7001,2=127.0.0.1:7002,3=127.0.0.1:7003 \
+//! mbolo-node --id 1 --peers 1=127.0.0.1:7001,2=127.0.0.1:7002,3=127.0.0.1:7003 \
 //!              --client 127.0.0.1:8001 --data data/n1
 //!
 //! The `--peers` entry for our own id is the address we listen on for peers;
 //! the others are where we dial them (possibly through a proxy).
 
-use mbooloo::net::{
+use mbolo::net::{
     ClientFrame, NodeStatus, PeerFrame, ServerFrame, parse_peers, read_frame, write_frame,
 };
-use mbooloo::raft::{Config, Message, NodeId};
-use mbooloo::server::{ReadMode, ReqId, Server, ServerConfig, ServerOutput};
-use mbooloo::storage::Wal;
+use mbolo::raft::{Config, Message, NodeId};
+use mbolo::server::{ReadMode, ReqId, Server, ServerConfig, ServerOutput};
+use mbolo::storage::Wal;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -44,7 +44,7 @@ struct Args {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: mbooloo-node --id N --peers ID=ADDR,... --client ADDR --data DIR
+        "usage: mbolo-node --id N --peers ID=ADDR,... --client ADDR --data DIR
                     [--read-mode log|readindex|lease] [--batch on|off] [--pipeline on|off]
                     [--tick-ms 10] [--snapshot-every 10000] [--unsafe-no-fsync]
                     [--voters 1,2,3]   (initial voters; default: every id in --peers)"

@@ -2,8 +2,8 @@
 # Clean-code sweeps and mutation sweeps; writes bench/results/sim-*.json and mutation-*.json.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-cargo build --release --quiet --bin mbooloo-sim
-S=./target/release/mbooloo-sim
+cargo build --release --quiet --bin mbolo-sim
+S=./target/release/mbolo-sim
 L=""
 $L $S --seeds 0..10000 --threads 4 --read-mode readindex --json bench/results/sim-readindex.json | tail -2
 $L $S --seeds 0..5000  --threads 4 --read-mode lease     --json bench/results/sim-lease.json | tail -2

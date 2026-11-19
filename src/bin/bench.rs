@@ -1,13 +1,13 @@
 //! Benchmarks against a real local cluster.
 //!
-//! mbooloo-bench throughput --nodes 3 --batch on --pipeline on --clients 64 --seconds 10
-//! mbooloo-bench failover --nodes 3 --trials 30
+//! mbolo-bench throughput --nodes 3 --batch on --pipeline on --clients 64 --seconds 10
+//! mbolo-bench failover --nodes 3 --trials 30
 //! Results are appended as JSON lines to --out.
 
-use mbooloo::client::Client;
-use mbooloo::harness::{Cluster, ClusterSpec};
-use mbooloo::kv::Op;
-use mbooloo::rng::Rng;
+use mbolo::client::Client;
+use mbolo::harness::{Cluster, ClusterSpec};
+use mbolo::kv::Op;
+use mbolo::rng::Rng;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,7 +48,7 @@ fn append(out: &str, mut j: serde_json::Value) {
 }
 
 async fn cluster(nodes: u64, base: u16, args: Vec<String>) -> Cluster {
-    let dir = std::env::temp_dir().join(format!("mbooloo-bench-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mbolo-bench-{}", std::process::id()));
     let c = Cluster::start(ClusterSpec {
         nodes,
         base,
@@ -221,7 +221,7 @@ async fn main() {
         Some("throughput") => throughput(&v).await,
         Some("failover") => failover(&v).await,
         _ => {
-            eprintln!("usage: mbooloo-bench throughput|failover [--nodes N] ...");
+            eprintln!("usage: mbolo-bench throughput|failover [--nodes N] ...");
             std::process::exit(2)
         }
     }

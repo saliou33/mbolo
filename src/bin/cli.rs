@@ -1,12 +1,12 @@
-//! mbooloo-cli --nodes 127.0.0.1:8001,127.0.0.1:8002,127.0.0.1:8003 <command>
+//! mbolo-cli --nodes 127.0.0.1:8001,127.0.0.1:8002,127.0.0.1:8003 <command>
 //!   get KEY | put KEY VALUE | cas KEY FROM|- TO | status | transfer TO
-use mbooloo::client::Client;
-use mbooloo::kv::{Op, OpResult};
-use mbooloo::raft::ConfChange;
+use mbolo::client::Client;
+use mbolo::kv::{Op, OpResult};
+use mbolo::raft::ConfChange;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: mbooloo-cli [--nodes A,B,C] get KEY | put KEY VALUE | cas KEY FROM|- TO | status | transfer TO | add N | remove N"
+        "usage: mbolo-cli [--nodes A,B,C] get KEY | put KEY VALUE | cas KEY FROM|- TO | status | transfer TO | add N | remove N"
     );
     std::process::exit(2)
 }
@@ -14,7 +14,7 @@ fn usage() -> ! {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut nodes = std::env::var("MBOOLOO_NODES")
+    let mut nodes = std::env::var("MBOLO_NODES")
         .unwrap_or_else(|_| "127.0.0.1:8001,127.0.0.1:8002,127.0.0.1:8003".to_string());
     if args.first().map(|s| s.as_str()) == Some("--nodes") {
         if args.len() < 2 {

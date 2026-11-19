@@ -117,7 +117,7 @@ pub struct Cluster {
     bin: PathBuf,
 }
 
-/// Path of a sibling binary (target/release/mbooloo-node next to us).
+/// Path of a sibling binary (target/release/mbolo-node next to us).
 pub fn sibling_bin(name: &str) -> PathBuf {
     let me = std::env::current_exe().unwrap();
     let dir = me.parent().unwrap();
@@ -142,7 +142,7 @@ impl Cluster {
             spec,
             children: HashMap::new(),
             proxy,
-            bin: sibling_bin("mbooloo-node"),
+            bin: sibling_bin("mbolo-node"),
         };
         for i in 1..=c.spec.nodes {
             c.restart(i);
@@ -205,7 +205,7 @@ impl Cluster {
             .stdout(Stdio::null())
             .stderr(log)
             .spawn()
-            .expect("spawn mbooloo-node");
+            .expect("spawn mbolo-node");
         self.children.insert(i, ch);
     }
 
