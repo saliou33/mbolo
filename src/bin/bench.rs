@@ -14,7 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 fn arg(v: &[String], name: &str, default: &str) -> String {
-    v.iter().position(|a| a == name).and_then(|i| v.get(i + 1).cloned()).unwrap_or_else(|| default.to_string())
+    v.iter()
+        .position(|a| a == name)
+        .and_then(|i| v.get(i + 1).cloned())
+        .unwrap_or_else(|| default.to_string())
 }
 
 fn pct(sorted: &[u64], p: f64) -> f64 {
@@ -26,21 +29,37 @@ fn pct(sorted: &[u64], p: f64) -> f64 {
 }
 
 fn loadavg() -> f64 {
-    std::fs::read_to_string("/proc/loadavg").ok().and_then(|s| s.split_whitespace().next()?.parse().ok()).unwrap_or(-1.0)
+    std::fs::read_to_string("/proc/loadavg")
+        .ok()
+        .and_then(|s| s.split_whitespace().next()?.parse().ok())
+        .unwrap_or(-1.0)
 }
 
 fn append(out: &str, mut j: serde_json::Value) {
     use std::io::Write;
     j["loadavg_1m"] = json!(loadavg());
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(out).unwrap();
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(out)
+        .unwrap();
     writeln!(f, "{j}").unwrap();
     println!("{j}");
 }
 
 async fn cluster(nodes: u64, base: u16, args: Vec<String>) -> Cluster {
     let dir = std::env::temp_dir().join(format!("mbooloo-bench-{}", std::process::id()));
-    let c = Cluster::start(ClusterSpec { nodes, base, dir, proxy: false, node_args: args }).await;
-    c.wait_leader(Duration::from_secs(10)).await.expect("leader");
+    let c = Cluster::start(ClusterSpec {
+        nodes,
+        base,
+        dir,
+        proxy: false,
+        node_args: args,
+    })
+    .await;
+    c.wait_leader(Duration::from_secs(10))
+        .await
+        .expect("leader");
     c
 }
 
@@ -54,7 +73,14 @@ async fn throughput(v: &[String]) {
     let read_mode = arg(v, "--read-mode", "readindex");
     let fsync = arg(v, "--fsync", "on");
     let out = arg(v, "--out", "bench/results/throughput.jsonl");
-    let mut node_args = vec!["--batch".into(), batch.clone(), "--pipeline".into(), pipeline.clone(), "--read-mode".into(), read_mode.clone()];
+    let mut node_args = vec![
+        "--batch".into(),
+        batch.clone(),
+        "--pipeline".into(),
+        pipeline.clone(),
+        "--read-mode".into(),
+        read_mode.clone(),
+    ];
     if fsync == "off" {
         node_args.push("--unsafe-no-fsync".into());
     }
@@ -66,7 +92,14 @@ async fn throughput(v: &[String]) {
     let stop = Arc::new(AtomicBool::new(false));
     let mut tasks = Vec::new();
     for cid in 0..clients {
-        let (addrs, lats, errors, measuring, stop, workload) = (addrs.clone(), lats.clone(), errors.clone(), measuring.clone(), stop.clone(), workload.clone());
+        let (addrs, lats, errors, measuring, stop, workload) = (
+            addrs.clone(),
+            lats.clone(),
+            errors.clone(),
+            measuring.clone(),
+            stop.clone(),
+            workload.clone(),
+        );
         tasks.push(tokio::spawn(async move {
             let mut r = Rng::new(cid);
             let mut cl = Client::new(addrs, cid + 1);
@@ -75,7 +108,14 @@ async fn throughput(v: &[String]) {
             while !stop.load(Ordering::Relaxed) {
                 n += 1;
                 let key = format!("key{}", r.range(0, 9999));
-                let op = if workload == "get" { Op::Get { key } } else { Op::Put { key, value: format!("{cid}-{n}-0123456789abcdef") } };
+                let op = if workload == "get" {
+                    Op::Get { key }
+                } else {
+                    Op::Put {
+                        key,
+                        value: format!("{cid}-{n}-0123456789abcdef"),
+                    }
+                };
                 let t = Instant::now();
                 let res = cl.call(op).await;
                 if measuring.load(Ordering::Relaxed) {
@@ -123,19 +163,32 @@ async fn failover(v: &[String]) {
     let mut samples = Vec::new();
     let mut probe = Client::new(addrs.clone(), 999_999);
     for trial in 0..trials {
-        let Some(leader) = c.wait_leader(Duration::from_secs(10)).await else { continue };
+        let Some(leader) = c.wait_leader(Duration::from_secs(10)).await else {
+            continue;
+        };
         // A writer that keeps trying with short timeouts, so it notices the
         // new leader quickly.
         let mut w = Client::new(addrs.clone(), 1_000 + trial);
         w.attempt_timeout = Duration::from_millis(50);
         w.op_timeout = Duration::from_secs(10);
-        w.call(Op::Put { key: "warm".into(), value: trial.to_string() }).await.expect("warm-up write");
+        w.call(Op::Put {
+            key: "warm".into(),
+            value: trial.to_string(),
+        })
+        .await
+        .expect("warm-up write");
         let t0 = Instant::now();
         c.kill(leader);
         let mut n = 0;
         loop {
             n += 1;
-            if w.call(Op::Put { key: "f".into(), value: format!("{trial}-{n}") }).await.is_ok() {
+            if w.call(Op::Put {
+                key: "f".into(),
+                value: format!("{trial}-{n}"),
+            })
+            .await
+            .is_ok()
+            {
                 break;
             }
         }

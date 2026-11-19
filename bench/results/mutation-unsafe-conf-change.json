@@ -1,0 +1,29 @@
+{
+  "bugs": "Bugs { forget_vote: false, commit_old_term: false, truncate_on_append: false, skip_log_check: false, read_without_quorum: false, long_lease: false, unsafe_conf_change: true }",
+  "conf_changes": 1176,
+  "crashes": 1899,
+  "dropped": 258798,
+  "elections": 2480,
+  "events": 8106887,
+  "failed_seeds": [
+    511
+  ],
+  "first_failure": [
+    511,
+    "t=3504ms: leader completeness: node 2 leader of term 4 lacks committed entry (169,3), has Some(2)"
+  ],
+  "fsync_lies": false,
+  "membership": true,
+  "messages": 3340018,
+  "ops_indeterminate": 5,
+  "ops_ok": 410088,
+  "partitions": 1230,
+  "read_mode": "ReadIndex",
+  "runs": 512,
+  "seeds": [
+    0,
+    5000
+  ],
+  "torn_crashes": 1081,
+  "wall_seconds": 10.889223571
+}

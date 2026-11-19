@@ -14,7 +14,8 @@ fn usage() -> ! {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut nodes = "127.0.0.1:8001,127.0.0.1:8002,127.0.0.1:8003".to_string();
+    let mut nodes = std::env::var("MBOOLOO_NODES")
+        .unwrap_or_else(|_| "127.0.0.1:8001,127.0.0.1:8002,127.0.0.1:8003".to_string());
     if args.first().map(|s| s.as_str()) == Some("--nodes") {
         if args.len() < 2 {
             usage();

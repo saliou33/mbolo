@@ -136,8 +136,24 @@ def failover():
     return table(["nodes", "trials", "min ms", "p50 ms", "p90 ms", "p99 ms", "max ms", "mean ms"], rows)
 
 
-if __name__ == "__main__":
+def render():
+    parts = []
     for title, fn in [("Simulation", sim), ("Mutation testing", mutations), ("Jepsen-style runs", jepsen),
                       ("Write throughput (median of runs)", throughput), ("Latency vs load, fsync cost", latency),
                       ("Read paths (3 nodes, 64 clients)", reads), ("Leader failover (kill -9 to first acknowledged write)", failover)]:
-        print(f"### {title}\n\n{fn()}\n")
+        parts.append(f"### {title}\n\n{fn()}\n")
+    return "\n".join(parts)
+
+
+if __name__ == "__main__":
+    import sys
+    out = render()
+    if "--readme" in sys.argv:
+        p = os.path.join(os.path.dirname(__file__), "..", "README.md")
+        s = open(p).read()
+        a = s.index("<!-- TABLES START")
+        a = s.index("\n", a) + 1
+        b = s.index("<!-- TABLES END -->")
+        open(p, "w").write(s[:a] + out.rstrip() + "\n" + s[b:])
+    else:
+        print(out)

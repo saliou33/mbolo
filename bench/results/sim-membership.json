@@ -1,0 +1,24 @@
+{
+  "bugs": "Bugs { forget_vote: false, commit_old_term: false, truncate_on_append: false, skip_log_check: false, read_without_quorum: false, long_lease: false, unsafe_conf_change: false }",
+  "conf_changes": 4542,
+  "crashes": 11164,
+  "dropped": 1481133,
+  "elections": 14343,
+  "events": 47478033,
+  "failed_seeds": [],
+  "first_failure": null,
+  "fsync_lies": false,
+  "membership": true,
+  "messages": 19466708,
+  "ops_indeterminate": 17,
+  "ops_ok": 2414005,
+  "partitions": 7295,
+  "read_mode": "ReadIndex",
+  "runs": 3000,
+  "seeds": [
+    0,
+    3000
+  ],
+  "torn_crashes": 6371,
+  "wall_seconds": 52.54982475
+}

@@ -1060,3 +1060,23 @@ fn snapshot_carries_configuration() {
     assert_eq!(r.voters(), &[1, 2]);
     assert_eq!(unwrap_snapshot(&nodes[0].snap_data).0, vec![1, 2]);
 }
+
+#[test]
+fn removed_node_learns_its_removal() {
+    // Found running the README's membership example: the leader stopped
+    // replicating to node 3 the moment it appended the removal, so node 3
+    // never saw it and kept pre-voting forever.
+    let mut nodes: Vec<Node> = (1..=3).map(|i| node(i, 3)).collect();
+    elect(&mut nodes, 1);
+    heartbeat_rounds(&mut nodes, 1, 1);
+    let mut out = Output::default();
+    nodes[0]
+        .propose_conf_change(ConfChange::RemoveVoter(3), &mut out)
+        .unwrap();
+    nodes[0].flush(&mut out);
+    settle(&mut nodes, out.messages);
+    heartbeat_rounds(&mut nodes, 1, 2);
+    assert_eq!(nodes[2].voters(), &[1, 2]);
+    assert!(!nodes[2].is_voter());
+    assert!(ticks(&mut nodes[2], 100).messages.is_empty());
+}

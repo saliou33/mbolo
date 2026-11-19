@@ -48,15 +48,18 @@ Every message carries the sender's term.
 **Elections (§5.2).**
 - *Vote at most once per term, and persist the vote before answering.*
   Otherwise two candidates can each collect a majority in the same term: two
-  leaders. The `forget-vote` mutation removes the persistence; the simulator
-  found two leaders in term 7 (seed 3917), but only after 3,917 seeds (see
-  section 6 on why).
+  leaders. The `forget-vote` mutation removes the persistence. It is hard to
+  catch: a voter must crash right after voting and be asked again in the same
+  term by a second candidate. Before candidates retransmitted vote requests it
+  survived 2,000 seeds; afterwards an earlier version of the code hit two
+  leaders in term 7 at seed 3,917, and the final code broke log matching at
+  seed 430 (one seed in 432).
 - *Only vote for a candidate whose log is at least as up to date as yours*
   (higher last term, or same last term and at least as long). This is what
   makes **leader completeness** hold: a majority holds every committed entry,
   the candidate needs a majority of votes, so at least one voter has every
   committed entry and refuses a candidate missing one. The `skip-log-check`
-  mutation broke leader completeness in 55% of seeds.
+  mutation broke leader completeness in 56% of seeds.
 - *Randomized election timeouts* make split votes rare. Timer resets matter
   too: reset only when you hear from the current leader or grant a vote.
   Section 6 tells how I got this wrong.
@@ -96,7 +99,7 @@ node answers any RPC that depends on them. In this code the core returns
 `persist` actions and `messages` separately, and the contract (enforced by
 both drivers) is: fsync the persist actions, then send. The `fsync-lies`
 mutation (the disk drops the last batch it said was synced) broke leader
-completeness in 2.4% of seeds.
+completeness in 2.7% of seeds.
 
 ## 3. Engineering choices in the core
 
@@ -205,17 +208,19 @@ run (`tests/sim.rs` checks the event-trace fingerprint).
 **Is the simulator any good? Mutation testing.** A test suite that never
 fails proves little. So the core has switches that inject known bugs
 (`Bugs` in `src/raft/mod.rs`) and the sweep counts how many seeds catch each
-one. Five of seven were caught. The two misses are instructive:
-`commit-old-term` is hidden by the no-op (section 2); `long-lease` is hidden
-by check-quorum, which makes an isolated leader step down within about
-300 ms and so shrinks the window where an overlong lease could serve stale
-reads. Random search covers the common shape of failures well and rare
-corners poorly. Targeted scenarios or a model checker (TLA+/TLC) are the
-next step.
+one. Seven of eight were caught, at very different rates: from every seed
+(`truncate-on-append`) to one seed in 2,000 (`long-lease`). The rates teach
+as much as the catches. `long-lease` is mostly hidden by check-quorum, which
+makes an isolated leader step down within about 300 ms and so shrinks the
+window where an overlong lease can serve a stale read; the one catch is a
+real stale read found by the linearizability checker. `commit-old-term` was
+never caught in 20,000 seeds: the no-op hides it (section 2). Random search
+covers the common shape of failures well and rare corners poorly; targeted
+scenarios or a model checker (TLA+/TLC) are the next step.
 
-## 6. Bugs the simulator found in my code
+## 6. Bugs found in my code
 
-Both are real bugs I wrote, found by the simulator, not injected on purpose.
+The first two are real bugs I wrote, found by the simulator, not injected on purpose. The third I found by hand.
 
 **Bug 1: an exponential message storm from pipelining.** The first pipelined
 version reacted to any AppendEntries rejection by resetting `next_index` and
@@ -230,7 +235,7 @@ simulator now also fails any run with more than 5M events, so a storm shows
 up as a failure, not a hang.
 
 **Bug 2: an election livelock under clock drift.** With nodes' clocks
-differing by 30-50%, about 1% of seeds ended with no leader at all, forever,
+differing by 30-50%, 1-4% of seeds ended with no leader at all, forever,
 and the liveness check failed. The trace (seed 18, `--drift 0.5`) showed a
 node with a stale log and the fastest clock timing out over and over: term
 70, 71, 72... Every other node rejected it (log not up to date) but adopted
@@ -242,6 +247,19 @@ vote. Fix plus regression test:
 `higher_term_vote_request_does_not_reset_election_timer`. Pre-vote would
 also have masked it, which is why the sweeps randomise pre-vote off in 30%
 of seeds.
+
+**A third one, found by hand, not by the simulator.** Running the README's
+membership example on a real cluster, the node I had just removed still
+listed itself as a voter and kept pre-voting forever. The leader dropped its
+replication state the moment it *appended* the removal, so the removed node
+never received the entry that removes it. Nothing broke: pre-vote and
+check-quorum stopped it from disturbing anyone, so no invariant, no
+linearizability check and no liveness check failed, and the simulator was
+silent. Fix: keep replicating to a removed node until its removal commits
+(its acks never count toward a quorum); regression test
+`removed_node_learns_its_removal`. Lesson: checkers only see what they
+check. "Wasteful but harmless" behaviour needs either a metric (here, vote
+requests after faults stop) or someone looking at a real system.
 
 ## 7. fsync and durability
 
@@ -261,7 +279,9 @@ synced).
 What fsync costs here (WSL2, ext4 on a virtual disk): about 3.3 ms alone,
 about 7 ms when the three nodes sync at once. A write is committed after at
 least two fsyncs in sequence (leader, then follower), so one client sees
-about 8 ms per put. With fsync off it is about 1.7 ms. Under load the node's
+about 8 ms per put on a quiet machine, 17 ms in the recorded runs (other jobs
+were using the disk and CPU, load average about 6). With fsync off it is
+1.7 ms. Under load the node's
 single event loop blocks during fsync, so requests queue behind other
 batches' syncs.
 
@@ -315,13 +335,51 @@ of relative drift. One subtle case: a node that restarts has forgotten its
 promise, so it refuses to vote for its first election timeout after boot.
 
 The `read-without-quorum` mutation (ReadIndex without the heartbeat round)
-was caught by the linearizability checker in 2.3% of seeds: stale reads
+was caught by the linearizability checker in 3.3% of seeds: stale reads
 from a deposed leader on the minority side of a partition. Measured cost on
 3 local nodes is in the README's read-path table.
 
-## 10. What I would do next
+## 10. Membership changes
 
-- Membership changes (single-server or joint consensus): not implemented.
+Adding or removing servers is dangerous because, during the switch, some
+nodes use the old configuration and some the new. If both could form a
+majority at the same moment, two leaders could be elected in one term.
+Raft offers two ways out (thesis chapter 4):
+
+- **Joint consensus**: an intermediate configuration that needs a majority
+  of the old *and* of the new set. General, but more code.
+- **Single-server changes**: add or remove one voter at a time. Any majority
+  of {old} and any majority of {old plus or minus one} overlap, so no
+  intermediate state is needed. This is what Mbooloo implements.
+
+Rules, in `src/raft/mod.rs` (`propose_conf_change`, `refresh_conf`):
+
+- A configuration is a log entry and takes effect on each node *as soon as
+  it is appended*, committed or not. If it is truncated later (a new leader
+  overwrote it), the node falls back to the previous one.
+- Only one change can be uncommitted at a time. Two in a row could jump from
+  {1,2,3} to {1,2,3,4,5} without the overlap guarantee.
+- A new leader must commit an entry of its own term (its no-op) before
+  proposing a change. Without this rule, found by Ongaro after the thesis
+  (raft-dev, 2015), a change proposed by a leader of an old term and one by a
+  newer leader can combine into disjoint majorities.
+- Nodes outside the configuration never start elections. A leader that
+  removes itself keeps replicating but does not count its own copy toward
+  the quorum, and steps down once the change commits.
+- Snapshots record the voter set at their index, so a node restored from a
+  snapshot knows the configuration.
+
+Tested by unit tests (add, remove the leader, truncated config entry,
+snapshot), a process test (`tests/membership.rs`: add node 4, remove the
+leader while writing), simulator sweeps with membership changes as a fault,
+and a Jepsen run with a membership nemesis. The `unsafe-conf-change`
+mutation (drop both rules above) is in the mutation table; see section 5
+for what random search can and cannot find.
+
+## 11. What I would do next
+
+- Joint consensus, and a learner (non-voting catch-up) phase before a new
+  node becomes a voter.
 - Leader fsync in parallel with replication; fsync off the event loop.
 - A TLA+ spec of the core rules, checked with TLC, to cover the corners
   random simulation misses (`commit-old-term`).

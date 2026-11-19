@@ -442,8 +442,9 @@ impl Node {
             .collect();
         if self.role == Role::Leader {
             let next = self.last_index() + 1;
+            // Removed peers keep their progress until the removal commits,
+            // so they receive the entry that removes them and stop campaigning.
             let peers = self.peers.clone();
-            self.progress.retain(|p, _| peers.contains(p));
             for p in peers {
                 self.progress.entry(p).or_insert(Progress {
                     next,
@@ -574,6 +575,15 @@ impl Node {
     /// Our own vote/ack counts toward a quorum only if we are a voter (a
     /// leader removing itself keeps leading until the change commits, but
     /// does not count itself, thesis §4.2.2).
+    /// Replication state of current voters only (a removed node may still be
+    /// replicated to until its removal commits, but never counts).
+    fn voter_progress(&self) -> impl Iterator<Item = &Progress> {
+        self.progress
+            .iter()
+            .filter(|(id, _)| self.peers.contains(id))
+            .map(|(_, p)| p)
+    }
+
     fn self_count(&self) -> usize {
         usize::from(self.is_voter())
     }
@@ -595,7 +605,7 @@ impl Node {
                     if self.quorum_elapsed >= self.cfg.election_ticks_min {
                         self.quorum_elapsed = 0;
                         let active =
-                            self.self_count() + self.progress.values().filter(|p| p.active).count();
+                            self.self_count() + self.voter_progress().filter(|p| p.active).count();
                         for p in self.progress.values_mut() {
                             p.active = false;
                         }
@@ -664,7 +674,8 @@ impl Node {
         if self.role != Role::Leader {
             return;
         }
-        for p in self.peers.clone() {
+        let targets: Vec<NodeId> = self.progress.keys().copied().collect();
+        for p in targets {
             self.send_entries(p, out);
         }
     }
@@ -1212,7 +1223,8 @@ impl Node {
         self.read_seq += 1;
         self.read_seq_tick.insert(self.read_seq, self.ticks);
         let last = self.last_index();
-        for peer in self.peers.clone() {
+        let targets: Vec<NodeId> = self.progress.keys().copied().collect();
+        for peer in targets {
             let p = self.progress.get_mut(&peer).unwrap();
             // Messages or acks may have been lost: if nothing moved for two
             // rounds, rewind and resend from the last known match.
@@ -1510,7 +1522,7 @@ impl Node {
         if self.role != Role::Leader {
             return;
         }
-        let mut matches: Vec<Index> = self.progress.values().map(|p| p.matched).collect();
+        let mut matches: Vec<Index> = self.voter_progress().map(|p| p.matched).collect();
         if self.is_voter() {
             matches.push(self.last_index());
         }
@@ -1525,6 +1537,10 @@ impl Node {
                 for ctx in std::mem::take(&mut self.waiting_reads) {
                     self.start_read(ctx, out);
                 }
+            }
+            if self.commit >= self.conf_index {
+                let peers = self.peers.clone();
+                self.progress.retain(|p, _| peers.contains(p));
             }
             // A leader that removed itself steps down once the change commits.
             if !self.is_voter() && self.commit >= self.conf_index {
@@ -1575,7 +1591,7 @@ impl Node {
         }
         p.ack_seq = seq;
         // The highest round acknowledged by a quorum (we count ourselves).
-        let mut acks: Vec<u64> = self.progress.values().map(|p| p.ack_seq).collect();
+        let mut acks: Vec<u64> = self.voter_progress().map(|p| p.ack_seq).collect();
         if self.is_voter() {
             acks.push(self.read_seq);
         }

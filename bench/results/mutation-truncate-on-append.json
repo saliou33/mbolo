@@ -1,9 +1,10 @@
 {
-  "bugs": "Bugs { forget_vote: false, commit_old_term: false, truncate_on_append: true, skip_log_check: false, read_without_quorum: false, long_lease: false }",
-  "crashes": 1934,
-  "dropped": 350500,
-  "elections": 4705,
-  "events": 6851109,
+  "bugs": "Bugs { forget_vote: false, commit_old_term: false, truncate_on_append: true, skip_log_check: false, read_without_quorum: false, long_lease: false, unsafe_conf_change: false }",
+  "conf_changes": 0,
+  "crashes": 1902,
+  "dropped": 347471,
+  "elections": 4719,
+  "events": 6888425,
   "failed_seeds": [
     0,
     1,
@@ -2008,19 +2009,20 @@
   ],
   "first_failure": [
     0,
-    "t=2563ms: leader completeness: node 1 leader of term 2 lacks committed entry (6,1), has Some(2)"
+    "t=2615ms: leader completeness: node 1 leader of term 3 lacks committed entry (6,1), has Some(3)"
   ],
   "fsync_lies": false,
-  "messages": 3012053,
-  "ops_indeterminate": 628,
-  "ops_ok": 24145,
-  "partitions": 2413,
+  "membership": false,
+  "messages": 3061100,
+  "ops_indeterminate": 676,
+  "ops_ok": 24078,
+  "partitions": 2404,
   "read_mode": "ReadIndex",
   "runs": 2000,
   "seeds": [
     0,
     2000
   ],
-  "torn_crashes": 341,
-  "wall_seconds": 2.415071266
+  "torn_crashes": 336,
+  "wall_seconds": 5.169004402
 }

@@ -110,7 +110,12 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
         dir: dir.clone(),
         proxy: true,
         node_args: {
-            let mut v = vec!["--read-mode".to_string(), a.read_mode.clone(), "--snapshot-every".into(), "2000".into()];
+            let mut v = vec![
+                "--read-mode".to_string(),
+                a.read_mode.clone(),
+                "--snapshot-every".into(),
+                "2000".into(),
+            ];
             if a.membership {
                 v.extend(["--voters".to_string(), "1,2,3".to_string()]);
             }
@@ -243,8 +248,10 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
                 // Membership change: add a non-voter or remove a voter (>= 3 stay).
                 if let Some(l) = leader {
                     if let Ok(st) = mc.status(l).await {
-                        let outside: Vec<u64> = (1..=a.nodes).filter(|i| !st.voters.contains(i)).collect();
-                        let change = if (choice == 5 || st.voters.len() <= 3) && !outside.is_empty() {
+                        let outside: Vec<u64> =
+                            (1..=a.nodes).filter(|i| !st.voters.contains(i)).collect();
+                        let change = if (choice == 5 || st.voters.len() <= 3) && !outside.is_empty()
+                        {
                             ConfChange::AddVoter(*rng.pick(&outside))
                         } else {
                             ConfChange::RemoveVoter(*rng.pick(&st.voters))

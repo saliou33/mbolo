@@ -18,4 +18,4 @@ for i in $(seq 1 "$N"); do
   echo $! > "data/n$i.pid"
 done
 CLIENTS=$(seq -s, 1 "$N" | sed -E 's/([0-9]+)/127.0.0.1:800\1/g')
-echo "started $N nodes; try: ./target/release/mbooloo-cli --nodes $CLIENTS status"
+echo "started $N nodes; try: MBOOLOO_NODES=$CLIENTS ./target/release/mbooloo-cli status"

@@ -1,27 +1,29 @@
 {
-  "bugs": "Bugs { forget_vote: true, commit_old_term: false, truncate_on_append: false, skip_log_check: false, read_without_quorum: false, long_lease: false }",
-  "crashes": 17451,
-  "dropped": 2404345,
-  "elections": 21570,
-  "events": 61455323,
+  "bugs": "Bugs { forget_vote: true, commit_old_term: false, truncate_on_append: false, skip_log_check: false, read_without_quorum: false, long_lease: false, unsafe_conf_change: false }",
+  "conf_changes": 0,
+  "crashes": 1890,
+  "dropped": 271509,
+  "elections": 2319,
+  "events": 6748958,
   "failed_seeds": [
-    3917
+    430
   ],
   "first_failure": [
-    3917,
-    "t=8011ms: election safety: nodes 1 and 2 both leader in term 7"
+    430,
+    "t=3268ms: log matching violated: node 3 entry (58,3) differs from an earlier copy (prev term 2 vs 3)"
   ],
   "fsync_lies": false,
-  "messages": 29741263,
-  "ops_indeterminate": 12,
-  "ops_ok": 3231665,
-  "partitions": 11942,
+  "membership": false,
+  "messages": 3272460,
+  "ops_indeterminate": 2,
+  "ops_ok": 358787,
+  "partitions": 1312,
   "read_mode": "ReadIndex",
-  "runs": 3919,
+  "runs": 432,
   "seeds": [
     0,
     20000
   ],
-  "torn_crashes": 9694,
-  "wall_seconds": 23.534731588
+  "torn_crashes": 1047,
+  "wall_seconds": 5.212071169
 }

@@ -1,22 +1,24 @@
 {
-  "bugs": "Bugs { forget_vote: false, commit_old_term: false, truncate_on_append: false, skip_log_check: false, read_without_quorum: false, long_lease: false }",
-  "crashes": 4478,
-  "dropped": 698017,
-  "elections": 5525,
-  "events": 16603070,
+  "bugs": "Bugs { forget_vote: false, commit_old_term: false, truncate_on_append: false, skip_log_check: false, read_without_quorum: false, long_lease: false, unsafe_conf_change: false }",
+  "conf_changes": 0,
+  "crashes": 9005,
+  "dropped": 1387043,
+  "elections": 11247,
+  "events": 33294311,
   "failed_seeds": [],
   "first_failure": null,
   "fsync_lies": false,
-  "messages": 8171922,
-  "ops_indeterminate": 6,
-  "ops_ok": 818172,
-  "partitions": 3051,
+  "membership": false,
+  "messages": 16372516,
+  "ops_indeterminate": 15,
+  "ops_ok": 1648911,
+  "partitions": 6069,
   "read_mode": "ReadIndex",
-  "runs": 1000,
+  "runs": 2000,
   "seeds": [
     0,
-    1000
+    2000
   ],
-  "torn_crashes": 2447,
-  "wall_seconds": 13.945622413
+  "torn_crashes": 4911,
+  "wall_seconds": 44.392540219
 }
