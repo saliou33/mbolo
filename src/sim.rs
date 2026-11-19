@@ -13,7 +13,10 @@
 
 use crate::check::{self, HistOp, Verdict};
 use crate::kv::{Command, Op, OpResult};
-use crate::raft::{Bugs, Config, Entry, Envelope, HardState, Index, NodeId, Persist, Role, SnapshotMeta, Term};
+use crate::raft::{
+    Bugs, ConfChange, Config, Entry, Envelope, HardState, Index, NodeId, Persist, Role,
+    SnapshotMeta, Term,
+};
 use crate::rng::Rng;
 use crate::server::{ReadMode, ReqId, Response, Server, ServerConfig, ServerOutput};
 use serde::Serialize;
@@ -34,6 +37,8 @@ pub struct SimConfig {
     pub drop: f64,
     pub dup: f64,
     pub split_votes: bool,
+    /// Start with voters {1,2,3} of 5 nodes and add/remove voters as a fault.
+    pub membership: bool,
     /// Probability that a message is delayed by up to `slow_max` (network
     /// hiccups; lets very old messages arrive after elections and restarts).
     pub slow: f64,
@@ -59,6 +64,7 @@ impl SimConfig {
         SimConfig {
             seed,
             nodes: if r.chance(0.5) { 3 } else { 5 },
+            membership: false,
             duration: 12_000 * MS,
             quiet: 4_000 * MS,
             clients: 4,
@@ -91,6 +97,7 @@ pub struct SimStats {
     pub crashes: u64,
     pub torn_crashes: u64,
     pub partitions: u64,
+    pub conf_changes: u64,
     pub elections: u64,
     pub max_term: u64,
     pub snapshots_installed: u64,
@@ -112,11 +119,25 @@ pub struct SimResult {
 enum Ev {
     Tick(NodeId, u64),
     Net(Envelope),
-    ClientReq { node: NodeId, rid: ReqId, cmd: Command },
-    ClientResp { rid: ReqId, resp: Response },
-    ClientTimeout { client: usize, rid: ReqId },
-    ClientNext { client: usize },
-    ClientResend { client: usize },
+    ClientReq {
+        node: NodeId,
+        rid: ReqId,
+        cmd: Command,
+    },
+    ClientResp {
+        rid: ReqId,
+        resp: Response,
+    },
+    ClientTimeout {
+        client: usize,
+        rid: ReqId,
+    },
+    ClientNext {
+        client: usize,
+    },
+    ClientResend {
+        client: usize,
+    },
     Nemesis,
     Restart(NodeId),
     Heal,
@@ -160,7 +181,11 @@ impl Disk {
             }
             Persist::Append(es) => {
                 if let Some(f) = es.first() {
-                    assert_eq!(f.index, self.snap_index() + self.log.len() as Index + 1, "non-contiguous append");
+                    assert_eq!(
+                        f.index,
+                        self.snap_index() + self.log.len() as Index + 1,
+                        "non-contiguous append"
+                    );
                 }
                 self.log.extend(es.iter().cloned());
             }
@@ -244,14 +269,23 @@ impl Sim {
         let mut rng = Rng::new(cfg.seed);
         let rc = raft_config(&cfg, &mut rng);
         let ids: Vec<NodeId> = (1..=cfg.nodes as NodeId).collect();
+        let voters: Vec<NodeId> = if cfg.membership {
+            vec![1, 2, 3]
+        } else {
+            ids.clone()
+        };
         let mut nodes = BTreeMap::new();
         for &id in &ids {
             let drift = 1.0 + (rng.f64() * 2.0 - 1.0) * cfg.drift;
-            let sc = ServerConfig { raft: rc.clone(), read_mode: cfg.read_mode, snapshot_every: cfg.snapshot_every };
+            let sc = ServerConfig {
+                raft: rc.clone(),
+                read_mode: cfg.read_mode,
+                snapshot_every: cfg.snapshot_every,
+            };
             nodes.insert(
                 id,
                 SimNode {
-                    server: Some(Server::new(id, ids.clone(), sc, rng.next_u64())),
+                    server: Some(Server::new(id, voters.clone(), sc, rng.next_u64())),
                     disk: Disk::default(),
                     before_last_batch: None,
                     tick_us: (10.0 * MS as f64 * drift) as u64,
@@ -263,7 +297,12 @@ impl Sim {
             );
         }
         let clients = (0..cfg.clients)
-            .map(|i| SimClient { seq: 0, target: (i % cfg.nodes) as NodeId + 1, cur: None, seen: BTreeMap::new() })
+            .map(|i| SimClient {
+                seq: 0,
+                target: (i % cfg.nodes) as NodeId + 1,
+                cur: None,
+                seen: BTreeMap::new(),
+            })
             .collect();
         let mut sim = Sim {
             rng,
@@ -295,7 +334,9 @@ impl Sim {
             let d = sim.rng.range(300 * MS, 600 * MS);
             sim.schedule(d, Ev::ClientNext { client: c });
         }
-        let d = sim.rng.range(sim.cfg.nemesis_every.0, sim.cfg.nemesis_every.1);
+        let d = sim
+            .rng
+            .range(sim.cfg.nemesis_every.0, sim.cfg.nemesis_every.1);
         sim.schedule(1_000 * MS + d, Ev::Nemesis);
         let end = sim.cfg.duration - sim.cfg.quiet;
         sim.schedule(end, Ev::EndFaults);
@@ -344,7 +385,12 @@ impl Sim {
         }
         self.stats.max_term = self.leaders.keys().last().copied().unwrap_or(0);
         self.stats.commit = self.committed.keys().last().copied().unwrap_or(0);
-        SimResult { seed: self.cfg.seed, failure: self.failure, stats: self.stats, fingerprint: self.fp }
+        SimResult {
+            seed: self.cfg.seed,
+            failure: self.failure,
+            stats: self.stats,
+            fingerprint: self.fp,
+        }
     }
 
     fn event(&mut self, ev: Ev) {
@@ -412,7 +458,12 @@ impl Sim {
             Ev::EndFaults => {
                 self.faults_on = false;
                 self.blocked.clear();
-                let down: Vec<NodeId> = self.nodes.iter().filter(|(_, n)| n.server.is_none()).map(|(&i, _)| i).collect();
+                let down: Vec<NodeId> = self
+                    .nodes
+                    .iter()
+                    .filter(|(_, n)| n.server.is_none())
+                    .map(|(&i, _)| i)
+                    .collect();
                 for id in down {
                     self.restart(id);
                 }
@@ -433,7 +484,11 @@ impl Sim {
                 let d = self.nodes[&id].disk.clone();
                 self.nodes.get_mut(&id).unwrap().before_last_batch = Some(d);
             }
-            let cut = if torn { self.rng.range(0, raft.persist.len() as u64 - 1) as usize } else { raft.persist.len() };
+            let cut = if torn {
+                self.rng.range(0, raft.persist.len() as u64 - 1) as usize
+            } else {
+                raft.persist.len()
+            };
             for (k, p) in raft.persist.iter().enumerate() {
                 if k == cut {
                     if let Persist::Append(es) = p {
@@ -451,7 +506,12 @@ impl Sim {
             }
             if torn {
                 self.stats.torn_crashes += 1;
-                self.trace(|| format!("node {id} torn crash after {cut}/{} persist actions", raft.persist.len()));
+                self.trace(|| {
+                    format!(
+                        "node {id} torn crash after {cut}/{} persist actions",
+                        raft.persist.len()
+                    )
+                });
                 self.crash(id);
                 return;
             }
@@ -520,7 +580,9 @@ impl Sim {
         if node.role() == Role::Leader {
             let term = node.term();
             match self.leaders.get(&term) {
-                Some(&l) if l != id => failures.push(format!("election safety: nodes {l} and {id} both leader in term {term}")),
+                Some(&l) if l != id => failures.push(format!(
+                    "election safety: nodes {l} and {id} both leader in term {term}"
+                )),
                 Some(_) => {}
                 None => {
                     self.leaders.insert(term, id);
@@ -563,7 +625,15 @@ impl Sim {
         if self.cfg.trace {
             let key = (node.role(), node.term(), node.leader());
             if self.nodes[&id].last_role != Some(key) {
-                self.trace(|| format!("node {id} -> {:?} term {} leader {:?} last {}", key.0, key.1, key.2, node.last_index()));
+                self.trace(|| {
+                    format!(
+                        "node {id} -> {:?} term {} leader {:?} last {}",
+                        key.0,
+                        key.1,
+                        key.2,
+                        node.last_index()
+                    )
+                });
             }
         }
         let key = (node.role(), node.term(), node.leader());
@@ -592,7 +662,11 @@ impl Sim {
         self.stats.crashes += 1;
         // Half the time a supervisor restarts the process at once, half the
         // time the machine takes a while to come back.
-        let d = if self.rng.chance(0.5) { self.rng.range(10 * MS, 60 * MS) } else { self.rng.range(200 * MS, 2_000 * MS) };
+        let d = if self.rng.chance(0.5) {
+            self.rng.range(10 * MS, 60 * MS)
+        } else {
+            self.rng.range(200 * MS, 2_000 * MS)
+        };
         self.schedule(d, Ev::Restart(id));
         self.trace(|| format!("crash node {id}"));
     }
@@ -600,12 +674,20 @@ impl Sim {
     fn restart(&mut self, id: NodeId) {
         let seed = self.rng.next_u64();
         let rc = self.rc.clone();
-        let ids: Vec<NodeId> = (1..=self.cfg.nodes as NodeId).collect();
+        let ids: Vec<NodeId> = if self.cfg.membership {
+            vec![1, 2, 3]
+        } else {
+            (1..=self.cfg.nodes as NodeId).collect()
+        };
         let n = self.nodes.get_mut(&id).unwrap();
         if n.server.is_some() {
             return;
         }
-        let sc = ServerConfig { raft: rc, read_mode: self.cfg.read_mode, snapshot_every: self.cfg.snapshot_every };
+        let sc = ServerConfig {
+            raft: rc,
+            read_mode: self.cfg.read_mode,
+            snapshot_every: self.cfg.snapshot_every,
+        };
         let d = n.disk.clone();
         n.server = Some(Server::restore(id, ids, sc, seed, d.hs, d.snapshot, d.log));
         n.commit_seen = 0;
@@ -618,7 +700,12 @@ impl Sim {
         // The live leader with the highest term.
         self.nodes
             .iter()
-            .filter_map(|(&id, n)| n.server.as_ref().filter(|s| s.node.is_leader()).map(|s| (s.node.term(), id)))
+            .filter_map(|(&id, n)| {
+                n.server
+                    .as_ref()
+                    .filter(|s| s.node.is_leader())
+                    .map(|s| (s.node.term(), id))
+            })
             .max()
             .map(|(_, id)| id)
     }
@@ -627,13 +714,19 @@ impl Sim {
         if !self.faults_on {
             return;
         }
-        let d = self.rng.range(self.cfg.nemesis_every.0, self.cfg.nemesis_every.1);
+        let d = self
+            .rng
+            .range(self.cfg.nemesis_every.0, self.cfg.nemesis_every.1);
         self.schedule(d, Ev::Nemesis);
         let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
-        let choice = self.rng.range(0, 7);
+        let choice = self.rng.range(0, if self.cfg.membership { 9 } else { 7 });
         match choice {
             0 | 1 if self.cfg.crashes => {
-                let victim = if choice == 0 { self.leader().unwrap_or(*self.rng.pick(&ids)) } else { *self.rng.pick(&ids) };
+                let victim = if choice == 0 {
+                    self.leader().unwrap_or(*self.rng.pick(&ids))
+                } else {
+                    *self.rng.pick(&ids)
+                };
                 self.crash(victim);
             }
             2 | 3 if self.cfg.partitions => {
@@ -674,7 +767,51 @@ impl Sim {
                     self.stats.partitions += 1;
                     let d = self.rng.range(300 * MS, 2_000 * MS);
                     self.schedule(d, Ev::Heal);
-                    self.trace(|| format!("one-way partition around leader {l} (inbound blocked: {inbound})"));
+                    self.trace(|| {
+                        format!("one-way partition around leader {l} (inbound blocked: {inbound})")
+                    });
+                }
+            }
+            7 | 8 if self.cfg.membership => {
+                // Add a node that is not a voter, or remove a voter (keeping
+                // at least three).
+                // Half the time, try a second change right away: correct code
+                // refuses it while the first is uncommitted.
+                let Some(l) = self.leader() else { return };
+                let attempts = if self.rng.chance(0.5) { 2 } else { 1 };
+                for _ in 0..attempts {
+                    let Some(srv) = self.nodes[&l].server.as_ref() else {
+                        return;
+                    };
+                    if !srv.node.is_leader() {
+                        return;
+                    }
+                    let voters = srv.node.voters().to_vec();
+                    let outside: Vec<NodeId> = ids
+                        .iter()
+                        .copied()
+                        .filter(|i| !voters.contains(i))
+                        .collect();
+                    let change = if choice == 7 && !outside.is_empty() {
+                        ConfChange::AddVoter(*self.rng.pick(&outside))
+                    } else if voters.len() > 3 {
+                        ConfChange::RemoveVoter(*self.rng.pick(&voters))
+                    } else if !outside.is_empty() {
+                        ConfChange::AddVoter(*self.rng.pick(&outside))
+                    } else {
+                        return;
+                    };
+                    let mut out = ServerOutput::default();
+                    let srv = self.nodes.get_mut(&l).unwrap().server.as_mut().unwrap();
+                    let r = srv.conf_change(change, &mut out);
+                    if r.is_ok() {
+                        self.stats.conf_changes += 1;
+                    }
+                    srv.flush(&mut out);
+                    self.trace(|| {
+                        format!("leader {l} conf change {change:?} (voters {voters:?}): {r:?}")
+                    });
+                    self.handle_output(l, out);
                 }
             }
             5 => {
@@ -706,13 +843,30 @@ impl Sim {
         let op = if r < 0.4 {
             Op::Get { key }
         } else if r < 0.7 {
-            Op::Put { key, value: format!("c{client}-{}", c.seq) }
+            Op::Put {
+                key,
+                value: format!("c{client}-{}", c.seq),
+            }
         } else {
             let from = c.seen.get(&key).cloned().flatten();
-            Op::Cas { key, from, to: format!("c{client}-{}", c.seq) }
+            Op::Cas {
+                key,
+                from,
+                to: format!("c{client}-{}", c.seq),
+            }
         };
-        let cmd = Command { client: client as u64 + 1, seq: c.seq, op: op.clone() };
-        self.history.push(HistOp { client: client as u64, op, call: self.now, ret: None, result: None });
+        let cmd = Command {
+            client: client as u64 + 1,
+            seq: c.seq,
+            op: op.clone(),
+        };
+        self.history.push(HistOp {
+            client: client as u64,
+            op,
+            call: self.now,
+            ret: None,
+            result: None,
+        });
         let hist = self.history.len() - 1;
         self.clients[client].cur = Some(Cur { hist, rid: 0, cmd });
         self.send_current(client);
@@ -733,7 +887,9 @@ impl Sim {
     }
 
     fn client_response(&mut self, rid: ReqId, resp: Response) {
-        let Some(&client) = self.rid_owner.get(&rid) else { return };
+        let Some(&client) = self.rid_owner.get(&rid) else {
+            return;
+        };
         if self.clients[client].cur.as_ref().map(|c| c.rid) != Some(rid) {
             return; // answer to an attempt we already gave up on
         }
@@ -784,13 +940,22 @@ impl Sim {
     // ----- end of run ---------------------------------------------------------
 
     fn final_checks(&mut self) {
-        self.stats.ops_indeterminate = self.history.iter().filter(|h| h.ret.is_none()).count() as u64;
+        self.stats.ops_indeterminate =
+            self.history.iter().filter(|h| h.ret.is_none()).count() as u64;
         let report = check::check(&self.history, 2_000_000);
         match report.verdict() {
             Verdict::Linearizable => {}
             Verdict::Violation => {
-                let bad: Vec<&str> = report.keys.iter().filter(|k| k.verdict == Verdict::Violation).map(|k| k.key.as_str()).collect();
-                self.fail(format!("linearizability violation on keys {bad:?} ({} ops)", report.ops));
+                let bad: Vec<&str> = report
+                    .keys
+                    .iter()
+                    .filter(|k| k.verdict == Verdict::Violation)
+                    .map(|k| k.key.as_str())
+                    .collect();
+                self.fail(format!(
+                    "linearizability violation on keys {bad:?} ({} ops)",
+                    report.ops
+                ));
                 return;
             }
             Verdict::Unknown => {
@@ -815,7 +980,10 @@ impl Sim {
                 let d = s.sm.digest();
                 if let Some(&(d2, other)) = by_index.get(&s.applied_index()) {
                     if d2 != d {
-                        let msg = format!("replicas {other} and {id} diverge at applied index {}", s.applied_index());
+                        let msg = format!(
+                            "replicas {other} and {id} diverge at applied index {}",
+                            s.applied_index()
+                        );
                         self.fail(msg);
                         return;
                     }
@@ -842,7 +1010,12 @@ pub fn run_seed(cfg: SimConfig) -> SimResult {
                 .cloned()
                 .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
                 .unwrap_or_else(|| "panic".into());
-            SimResult { seed, failure: Some(format!("panic: {msg}")), stats: SimStats::default(), fingerprint: 0 }
+            SimResult {
+                seed,
+                failure: Some(format!("panic: {msg}")),
+                stats: SimStats::default(),
+                fingerprint: 0,
+            }
         }
     }
 }

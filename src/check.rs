@@ -67,11 +67,17 @@ fn step(s: &State, op: &Op, result: &Option<OpResult>) -> Option<State> {
         (Op::Get { .. }, Some(OpResult::Value(v))) => (v == s).then(|| s.clone()),
         (Op::Get { .. }, _) => Some(s.clone()),
         (Op::Put { value, .. }, None | Some(OpResult::Ok)) => Some(Some(value.clone())),
-        (Op::Cas { from, to, .. }, Some(OpResult::Cas(true))) => (s == from).then(|| Some(to.clone())),
+        (Op::Cas { from, to, .. }, Some(OpResult::Cas(true))) => {
+            (s == from).then(|| Some(to.clone()))
+        }
         (Op::Cas { from, .. }, Some(OpResult::Cas(false))) => (s != from).then(|| s.clone()),
         // Unknown outcome: placed at a point where it applies, it applies.
         // "Never happened" is covered by placing it last.
-        (Op::Cas { from, to, .. }, None) => Some(if s == from { Some(to.clone()) } else { s.clone() }),
+        (Op::Cas { from, to, .. }, None) => Some(if s == from {
+            Some(to.clone())
+        } else {
+            s.clone()
+        }),
         _ => None,
     }
 }
@@ -92,10 +98,19 @@ pub fn check(history: &[HistOp], budget_per_key: u64) -> Report {
         .into_iter()
         .map(|(k, ops)| {
             let (verdict, steps) = check_register(&ops, budget_per_key);
-            KeyReport { key: k.to_string(), ops: ops.len(), verdict, steps }
+            KeyReport {
+                key: k.to_string(),
+                ops: ops.len(),
+                verdict,
+                steps,
+            }
         })
         .collect();
-    Report { ops: history.len(), indeterminate, keys }
+    Report {
+        ops: history.len(),
+        indeterminate,
+        keys,
+    }
 }
 
 const NIL: usize = usize::MAX;
@@ -202,10 +217,25 @@ mod tests {
     use super::*;
 
     fn put(c: u64, call: u64, ret: u64, v: &str) -> HistOp {
-        HistOp { client: c, op: Op::Put { key: "k".into(), value: v.into() }, call, ret: Some(ret), result: Some(OpResult::Ok) }
+        HistOp {
+            client: c,
+            op: Op::Put {
+                key: "k".into(),
+                value: v.into(),
+            },
+            call,
+            ret: Some(ret),
+            result: Some(OpResult::Ok),
+        }
     }
     fn get(c: u64, call: u64, ret: u64, v: Option<&str>) -> HistOp {
-        HistOp { client: c, op: Op::Get { key: "k".into() }, call, ret: Some(ret), result: Some(OpResult::Value(v.map(String::from))) }
+        HistOp {
+            client: c,
+            op: Op::Get { key: "k".into() },
+            call,
+            ret: Some(ret),
+            result: Some(OpResult::Value(v.map(String::from))),
+        }
     }
 
     #[test]
@@ -216,16 +246,30 @@ mod tests {
 
     #[test]
     fn stale_read_after_write_completes_is_a_violation() {
-        let h = vec![put(1, 0, 1, "a"), put(1, 2, 3, "b"), get(2, 4, 5, Some("a"))];
+        let h = vec![
+            put(1, 0, 1, "a"),
+            put(1, 2, 3, "b"),
+            get(2, 4, 5, Some("a")),
+        ];
         assert_eq!(check_register(&h, 1000).0, Verdict::Violation);
     }
 
     #[test]
     fn concurrent_read_may_see_either() {
-        let h = vec![put(1, 0, 1, "a"), put(1, 2, 10, "b"), get(2, 3, 4, Some("a")), get(3, 5, 6, Some("b"))];
+        let h = vec![
+            put(1, 0, 1, "a"),
+            put(1, 2, 10, "b"),
+            get(2, 3, 4, Some("a")),
+            get(3, 5, 6, Some("b")),
+        ];
         assert_eq!(check_register(&h, 1000).0, Verdict::Linearizable);
         // ...but not go back in time once someone has seen the new value.
-        let h = vec![put(1, 0, 1, "a"), put(1, 2, 10, "b"), get(3, 3, 4, Some("b")), get(2, 5, 6, Some("a"))];
+        let h = vec![
+            put(1, 0, 1, "a"),
+            put(1, 2, 10, "b"),
+            get(3, 3, 4, Some("b")),
+            get(2, 5, 6, Some("a")),
+        ];
         assert_eq!(check_register(&h, 1000).0, Verdict::Violation);
     }
 
@@ -244,15 +288,27 @@ mod tests {
     fn cas_semantics() {
         let cas = |c, call, ret, from: Option<&str>, to: &str, ok| HistOp {
             client: c,
-            op: Op::Cas { key: "k".into(), from: from.map(String::from), to: to.into() },
+            op: Op::Cas {
+                key: "k".into(),
+                from: from.map(String::from),
+                to: to.into(),
+            },
             call,
             ret: Some(ret),
             result: Some(OpResult::Cas(ok)),
         };
         // Two concurrent CAS from the same value cannot both succeed.
-        let h = vec![put(1, 0, 1, "a"), cas(2, 2, 5, Some("a"), "b", true), cas(3, 2, 5, Some("a"), "c", true)];
+        let h = vec![
+            put(1, 0, 1, "a"),
+            cas(2, 2, 5, Some("a"), "b", true),
+            cas(3, 2, 5, Some("a"), "c", true),
+        ];
         assert_eq!(check_register(&h, 1000).0, Verdict::Violation);
-        let h = vec![put(1, 0, 1, "a"), cas(2, 2, 5, Some("a"), "b", true), cas(3, 2, 5, Some("a"), "c", false)];
+        let h = vec![
+            put(1, 0, 1, "a"),
+            cas(2, 2, 5, Some("a"), "b", true),
+            cas(3, 2, 5, Some("a"), "c", false),
+        ];
         assert_eq!(check_register(&h, 1000).0, Verdict::Linearizable);
     }
 
@@ -261,7 +317,12 @@ mod tests {
         let mut h = Vec::new();
         for i in 0..200u64 {
             h.push(put(i % 5, i * 2, i * 2 + 7, &format!("v{i}")));
-            h.push(get(10 + i % 5, i * 2 + 1, i * 2 + 8, Some(&format!("v{i}"))));
+            h.push(get(
+                10 + i % 5,
+                i * 2 + 1,
+                i * 2 + 8,
+                Some(&format!("v{i}")),
+            ));
         }
         assert_eq!(check_register(&h, 10_000_000).0, Verdict::Linearizable);
     }

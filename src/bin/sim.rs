@@ -2,7 +2,7 @@
 //! `mbooloo-sim --seed 17 --trace` to replay one seed.
 use mbooloo::raft::Bugs;
 use mbooloo::server::ReadMode;
-use mbooloo::sim::{run_seed, SimConfig, SimResult, MS};
+use mbooloo::sim::{MS, SimConfig, SimResult, run_seed};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -11,8 +11,8 @@ fn usage() -> ! {
     eprintln!(
         "usage: mbooloo-sim [--seed N | --seeds A..B] [--threads T] [--trace] [--read-mode log|readindex|lease]
                    [--duration-ms MS] [--drift F] [--no-crashes] [--no-partitions] [--json PATH]
-                   [--bug forget-vote|commit-old-term|truncate-on-append|skip-log-check|read-without-quorum|long-lease|fsync-lies]
-                   [--stop-on-failure]"
+                   [--bug forget-vote|commit-old-term|truncate-on-append|skip-log-check|read-without-quorum|long-lease|fsync-lies|unsafe-conf-change]
+                   [--stop-on-failure] [--membership]"
     );
     std::process::exit(2)
 }
@@ -30,6 +30,7 @@ struct Opts {
     fsync_lies: bool,
     json: Option<String>,
     stop: bool,
+    membership: bool,
 }
 
 fn configure(o: &Opts, seed: u64) -> SimConfig {
@@ -46,6 +47,10 @@ fn configure(o: &Opts, seed: u64) -> SimConfig {
     c.partitions = o.partitions;
     c.bugs = o.bugs;
     c.fsync_lies = o.fsync_lies;
+    if o.membership {
+        c.membership = true;
+        c.nodes = 5;
+    }
     c
 }
 
@@ -63,6 +68,7 @@ fn main() {
         fsync_lies: false,
         json: None,
         stop: false,
+        membership: false,
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -79,7 +85,10 @@ fn main() {
             "--seeds" => {
                 let v = val(&mut i);
                 let (a, b) = v.split_once("..").unwrap_or_else(|| usage());
-                o.seeds = (a.parse().unwrap_or_else(|_| usage()), b.parse().unwrap_or_else(|_| usage()));
+                o.seeds = (
+                    a.parse().unwrap_or_else(|_| usage()),
+                    b.parse().unwrap_or_else(|_| usage()),
+                );
             }
             "--threads" => o.threads = val(&mut i).parse().unwrap_or_else(|_| usage()),
             "--trace" => o.trace = true,
@@ -90,6 +99,7 @@ fn main() {
             "--no-partitions" => o.partitions = false,
             "--json" => o.json = Some(val(&mut i)),
             "--stop-on-failure" => o.stop = true,
+            "--membership" => o.membership = true,
             "--bug" => match val(&mut i).as_str() {
                 "forget-vote" => o.bugs.forget_vote = true,
                 "commit-old-term" => o.bugs.commit_old_term = true,
@@ -98,6 +108,7 @@ fn main() {
                 "read-without-quorum" => o.bugs.read_without_quorum = true,
                 "long-lease" => o.bugs.long_lease = true,
                 "fsync-lies" => o.fsync_lies = true,
+                "unsafe-conf-change" => o.bugs.unsafe_conf_change = true,
                 _ => usage(),
             },
             _ => usage(),
@@ -115,22 +126,27 @@ fn main() {
     let handles: Vec<_> = (0..o.threads.max(1))
         .map(|_| {
             let (next, results, o, stop) = (next.clone(), results.clone(), o.clone(), stop.clone());
-            std::thread::spawn(move || loop {
-                if stop.load(Ordering::Relaxed) {
-                    break;
-                }
-                let seed = next.fetch_add(1, Ordering::Relaxed);
-                if seed >= o.seeds.1 {
-                    break;
-                }
-                let r = run_seed(configure(&o, seed));
-                if let Some(f) = &r.failure {
-                    println!("FAIL seed {seed}: {f}\n  replay: mbooloo-sim --seed {seed}{} --trace", replay_flags(&o));
-                    if o.stop {
-                        stop.store(true, Ordering::Relaxed);
+            std::thread::spawn(move || {
+                loop {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
                     }
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seed >= o.seeds.1 {
+                        break;
+                    }
+                    let r = run_seed(configure(&o, seed));
+                    if let Some(f) = &r.failure {
+                        println!(
+                            "FAIL seed {seed}: {f}\n  replay: mbooloo-sim --seed {seed}{} --trace",
+                            replay_flags(&o)
+                        );
+                        if o.stop {
+                            stop.store(true, Ordering::Relaxed);
+                        }
+                    }
+                    results.lock().unwrap().push(r);
                 }
-                results.lock().unwrap().push(r);
             })
         })
         .collect();
@@ -140,12 +156,17 @@ fn main() {
     let mut results = results.lock().unwrap().clone();
     results.sort_by_key(|r| r.seed);
     let elapsed = started.elapsed().as_secs_f64();
-    let failed: Vec<u64> = results.iter().filter(|r| r.failure.is_some()).map(|r| r.seed).collect();
+    let failed: Vec<u64> = results
+        .iter()
+        .filter(|r| r.failure.is_some())
+        .map(|r| r.seed)
+        .collect();
     let sum = |f: fn(&SimResult) -> u64| results.iter().map(f).sum::<u64>();
     println!(
-        "seeds: {}  failed: {}  wall: {:.1}s  ({:.1} seeds/s)\nsimulated: {} events, {} messages ({} dropped), {} crashes ({} torn), {} partitions, {} elections, {} client ops ok, {} indeterminate",
+        "seeds: {}  failed: {}  conf changes: {}  wall: {:.1}s  ({:.1} seeds/s)\nsimulated: {} events, {} messages ({} dropped), {} crashes ({} torn), {} partitions, {} elections, {} client ops ok, {} indeterminate",
         results.len(),
         failed.len(),
+        sum(|r| r.stats.conf_changes),
         elapsed,
         results.len() as f64 / elapsed,
         sum(|r| r.stats.events),
@@ -174,6 +195,8 @@ fn main() {
             "crashes": sum(|r| r.stats.crashes),
             "torn_crashes": sum(|r| r.stats.torn_crashes),
             "partitions": sum(|r| r.stats.partitions),
+            "conf_changes": sum(|r| r.stats.conf_changes),
+            "membership": o.membership,
             "elections": sum(|r| r.stats.elections),
             "ops_ok": sum(|r| r.stats.ops_ok),
             "ops_indeterminate": sum(|r| r.stats.ops_indeterminate),
@@ -202,6 +225,9 @@ fn replay_flags(o: &Opts) -> String {
     if !o.partitions {
         s += " --no-partitions";
     }
+    if o.membership {
+        s += " --membership";
+    }
     let b = o.bugs;
     for (on, name) in [
         (b.forget_vote, "forget-vote"),
@@ -210,6 +236,7 @@ fn replay_flags(o: &Opts) -> String {
         (b.skip_log_check, "skip-log-check"),
         (b.read_without_quorum, "read-without-quorum"),
         (b.long_lease, "long-lease"),
+        (b.unsafe_conf_change, "unsafe-conf-change"),
         (o.fsync_lies, "fsync-lies"),
     ] {
         if on {

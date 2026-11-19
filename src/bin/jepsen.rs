@@ -52,7 +52,17 @@ struct Args {
 }
 
 fn parse() -> Args {
-    let mut a = Args { nodes: 5, runs: 1, duration: 60, clients: 10, keys: 10, read_mode: "readindex".into(), out: None, base: 21000, seed: 1 };
+    let mut a = Args {
+        nodes: 5,
+        runs: 1,
+        duration: 60,
+        clients: 10,
+        keys: 10,
+        read_mode: "readindex".into(),
+        out: None,
+        base: 21000,
+        seed: 1,
+    };
     let v: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < v.len() {
@@ -68,7 +78,9 @@ fn parse() -> Args {
             "--base-port" => a.base = val.parse().unwrap(),
             "--seed" => a.seed = val.parse().unwrap(),
             _ => {
-                eprintln!("usage: mbooloo-jepsen [--nodes N] [--runs R] [--duration-s S] [--clients C] [--keys K] [--read-mode M] [--seed X] [--out PATH]");
+                eprintln!(
+                    "usage: mbooloo-jepsen [--nodes N] [--runs R] [--duration-s S] [--clients C] [--keys K] [--read-mode M] [--seed X] [--out PATH]"
+                );
                 std::process::exit(2)
             }
         }
@@ -86,10 +98,18 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
         base: a.base,
         dir: dir.clone(),
         proxy: true,
-        node_args: vec!["--read-mode".into(), a.read_mode.clone(), "--snapshot-every".into(), "2000".into()],
+        node_args: vec![
+            "--read-mode".into(),
+            a.read_mode.clone(),
+            "--snapshot-every".into(),
+            "2000".into(),
+        ],
     })
     .await;
-    cluster.wait_leader(Duration::from_secs(10)).await.expect("initial leader");
+    cluster
+        .wait_leader(Duration::from_secs(10))
+        .await
+        .expect("initial leader");
     let addrs = cluster.client_addrs();
     let t0 = Instant::now();
     let history: Arc<Mutex<Vec<HistOp>>> = Arc::new(Mutex::new(Vec::new()));
@@ -113,9 +133,16 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
                 let op = if x < 0.45 {
                     Op::Get { key: key.clone() }
                 } else if x < 0.75 {
-                    Op::Put { key: key.clone(), value: val }
+                    Op::Put {
+                        key: key.clone(),
+                        value: val,
+                    }
                 } else {
-                    Op::Cas { key: key.clone(), from: seen.get(&key).cloned().flatten(), to: val }
+                    Op::Cas {
+                        key: key.clone(),
+                        from: seen.get(&key).cloned().flatten(),
+                        to: val,
+                    }
                 };
                 let call = t0.elapsed().as_micros() as u64;
                 let res = c.call(op.clone()).await;
@@ -135,13 +162,26 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
                     }
                     Err(_) => (None, None),
                 };
-                history.lock().unwrap().push(HistOp { client: cid, op, call, ret, result });
+                history.lock().unwrap().push(HistOp {
+                    client: cid,
+                    op,
+                    call,
+                    ret,
+                    result,
+                });
             }
         }));
     }
 
     // Nemesis: one fault at a time, each held for a while, then repaired.
-    let mut rep = RunReport { run, seed, nodes: a.nodes, read_mode: a.read_mode.clone(), duration_s: a.duration, ..Default::default() };
+    let mut rep = RunReport {
+        run,
+        seed,
+        nodes: a.nodes,
+        read_mode: a.read_mode.clone(),
+        duration_s: a.duration,
+        ..Default::default()
+    };
     let fault_until = Duration::from_secs(a.duration.saturating_sub(8));
     let proxy = cluster.proxy.clone().unwrap();
     let mut mc = Client::new(addrs.clone(), u64::MAX - 1);
@@ -152,7 +192,11 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
         match choice {
             0 | 1 => {
                 // kill -9 a random node, or the leader; possibly a second one
-                let victim = if choice == 0 { leader.unwrap_or(rng.range(1, a.nodes)) } else { rng.range(1, a.nodes) };
+                let victim = if choice == 0 {
+                    leader.unwrap_or(rng.range(1, a.nodes))
+                } else {
+                    rng.range(1, a.nodes)
+                };
                 if choice == 0 && leader.is_some() {
                     rep.leader_kills += 1;
                 }
@@ -186,7 +230,10 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
                 // One-way: the leader's outbound (or inbound) traffic is cut.
                 if let Some(l) = leader {
                     let inbound = rng.chance(0.5);
-                    let links = (1..=a.nodes).filter(|&i| i != l).map(|i| if inbound { (i, l) } else { (l, i) }).collect();
+                    let links = (1..=a.nodes)
+                        .filter(|&i| i != l)
+                        .map(|i| if inbound { (i, l) } else { (l, i) })
+                        .collect();
                     proxy.set_blocked(links);
                     rep.one_way_cuts += 1;
                 }
@@ -220,7 +267,10 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
     rep.reads = h.iter().filter(|o| matches!(o.op, Op::Get { .. })).count();
     rep.writes = h.iter().filter(|o| matches!(o.op, Op::Put { .. })).count();
     rep.cas = h.iter().filter(|o| matches!(o.op, Op::Cas { .. })).count();
-    rep.ops_after_heal = h.iter().filter(|o| o.call > healed_at && o.ret.is_some()).count();
+    rep.ops_after_heal = h
+        .iter()
+        .filter(|o| o.call > healed_at && o.ret.is_some())
+        .count();
     let started = Instant::now();
     let report = check::check(&h, 50_000_000);
     rep.check_ms = started.elapsed().as_millis();
@@ -243,7 +293,18 @@ async fn main() {
         let r = run_once(&a, run).await;
         println!(
             "run {run}: {} nodes, {}: {} ops ({} ok, {} unknown), {} kills ({} of the leader), {} partitions, {} one-way cuts, {} ops ok after heal -> {} (checked in {} ms)",
-            r.nodes, r.read_mode, r.ops, r.ok, r.unknown, r.kills, r.leader_kills, r.partitions, r.one_way_cuts, r.ops_after_heal, r.verdict, r.check_ms
+            r.nodes,
+            r.read_mode,
+            r.ops,
+            r.ok,
+            r.unknown,
+            r.kills,
+            r.leader_kills,
+            r.partitions,
+            r.one_way_cuts,
+            r.ops_after_heal,
+            r.verdict,
+            r.check_ms
         );
         reports.push(r);
     }

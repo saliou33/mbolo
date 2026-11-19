@@ -5,9 +5,9 @@
 //! fault-injecting proxy can cut each direction independently.
 
 use crate::kv::Command;
-use crate::raft::{Index, Message, NodeId, Term};
+use crate::raft::{ConfChange, Index, Message, NodeId, Term};
 use crate::server::Response;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io;
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -24,6 +24,7 @@ pub enum ClientFrame {
     Request { id: u64, cmd: Command },
     Status { id: u64 },
     TransferLeadership { id: u64, to: NodeId },
+    ConfChange { id: u64, change: ConfChange },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,12 +39,24 @@ pub struct NodeStatus {
     pub snapshot_index: Index,
     pub keys: usize,
     pub fsyncs: u64,
+    pub voters: Vec<NodeId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ServerFrame {
-    Response { id: u64, resp: Response },
-    Status { id: u64, status: NodeStatus },
+    Response {
+        id: u64,
+        resp: Response,
+    },
+    Status {
+        id: u64,
+        status: NodeStatus,
+    },
+    /// Answer to an admin request: accepted (proposed) or why not.
+    Admin {
+        id: u64,
+        result: Result<u64, String>,
+    },
 }
 
 pub fn encode<T: Serialize>(v: &T) -> Vec<u8> {
@@ -61,7 +74,10 @@ pub async fn write_frame<W: AsyncWrite + Unpin, T: Serialize>(w: &mut W, v: &T) 
 pub async fn read_frame<R: AsyncReadExt + Unpin, T: DeserializeOwned>(r: &mut R) -> io::Result<T> {
     let len = r.read_u32_le().await? as usize;
     if len > MAX_FRAME {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "frame too large",
+        ));
     }
     let mut buf = vec![0u8; len];
     r.read_exact(&mut buf).await?;

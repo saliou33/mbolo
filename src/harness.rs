@@ -25,18 +25,25 @@ pub struct Proxy {
 impl Proxy {
     async fn start(n: u64, base: u16) -> Proxy {
         let (tx, _) = watch::channel(0u64);
-        let p = Proxy { blocked: Arc::new(Mutex::new(BTreeSet::new())), epoch: Arc::new(tx) };
+        let p = Proxy {
+            blocked: Arc::new(Mutex::new(BTreeSet::new())),
+            epoch: Arc::new(tx),
+        };
         for i in 1..=n {
             for j in 1..=n {
                 if i == j {
                     continue;
                 }
-                let l = TcpListener::bind(("127.0.0.1", base + 200 + 10 * i as u16 + j as u16)).await.expect("bind proxy port");
+                let l = TcpListener::bind(("127.0.0.1", base + 200 + 10 * i as u16 + j as u16))
+                    .await
+                    .expect("bind proxy port");
                 let target = format!("127.0.0.1:{}", base + j as u16);
                 let p2 = p.clone();
                 tokio::spawn(async move {
                     loop {
-                        let Ok((mut inbound, _)) = l.accept().await else { continue };
+                        let Ok((mut inbound, _)) = l.accept().await else {
+                            continue;
+                        };
                         if p2.blocked.lock().unwrap().contains(&(i, j)) {
                             continue; // drop: connection closed
                         }
@@ -44,7 +51,9 @@ impl Proxy {
                         let target = target.clone();
                         let p3 = p2.clone();
                         tokio::spawn(async move {
-                            let Ok(mut out) = TcpStream::connect(&target).await else { return };
+                            let Ok(mut out) = TcpStream::connect(&target).await else {
+                                return;
+                            };
                             let _ = inbound.set_nodelay(true);
                             let _ = out.set_nodelay(true);
                             // One copy future for the connection's lifetime: restarting
@@ -124,8 +133,17 @@ impl Cluster {
     pub async fn start(spec: ClusterSpec) -> Cluster {
         let _ = std::fs::remove_dir_all(&spec.dir);
         std::fs::create_dir_all(&spec.dir).unwrap();
-        let proxy = if spec.proxy { Some(Proxy::start(spec.nodes, spec.base).await) } else { None };
-        let mut c = Cluster { spec, children: HashMap::new(), proxy, bin: sibling_bin("mbooloo-node") };
+        let proxy = if spec.proxy {
+            Some(Proxy::start(spec.nodes, spec.base).await)
+        } else {
+            None
+        };
+        let mut c = Cluster {
+            spec,
+            children: HashMap::new(),
+            proxy,
+            bin: sibling_bin("mbooloo-node"),
+        };
         for i in 1..=c.spec.nodes {
             c.restart(i);
         }
@@ -133,13 +151,19 @@ impl Cluster {
     }
 
     pub fn client_addrs(&self) -> Vec<String> {
-        (1..=self.spec.nodes).map(|i| format!("127.0.0.1:{}", self.spec.base + 100 + i as u16)).collect()
+        (1..=self.spec.nodes)
+            .map(|i| format!("127.0.0.1:{}", self.spec.base + 100 + i as u16))
+            .collect()
     }
 
     fn peers_for(&self, i: u64) -> String {
         (1..=self.spec.nodes)
             .map(|j| {
-                let port = if j == i || !self.spec.proxy { self.spec.base + j as u16 } else { self.spec.base + 200 + 10 * i as u16 + j as u16 };
+                let port = if j == i || !self.spec.proxy {
+                    self.spec.base + j as u16
+                } else {
+                    self.spec.base + 200 + 10 * i as u16 + j as u16
+                };
                 format!("{j}=127.0.0.1:{port}")
             })
             .collect::<Vec<_>>()
@@ -162,11 +186,21 @@ impl Cluster {
         if self.is_up(i) {
             return;
         }
-        let log = std::fs::OpenOptions::new().create(true).append(true).open(self.spec.dir.join(format!("n{i}.log"))).unwrap();
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.spec.dir.join(format!("n{i}.log")))
+            .unwrap();
         let ch = Command::new(&self.bin)
             .args(["--id", &i.to_string(), "--peers", &self.peers_for(i)])
-            .args(["--client", &format!("127.0.0.1:{}", self.spec.base + 100 + i as u16)])
-            .args(["--data", self.spec.dir.join(format!("n{i}")).to_str().unwrap()])
+            .args([
+                "--client",
+                &format!("127.0.0.1:{}", self.spec.base + 100 + i as u16),
+            ])
+            .args([
+                "--data",
+                self.spec.dir.join(format!("n{i}")).to_str().unwrap(),
+            ])
             .args(&self.spec.node_args)
             .stdout(Stdio::null())
             .stderr(log)

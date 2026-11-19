@@ -6,14 +6,16 @@
 //! The `--peers` entry for our own id is the address we listen on for peers;
 //! the others are where we dial them (possibly through a proxy).
 
-use mbooloo::net::{parse_peers, read_frame, write_frame, ClientFrame, NodeStatus, PeerFrame, ServerFrame};
+use mbooloo::net::{
+    ClientFrame, NodeStatus, PeerFrame, ServerFrame, parse_peers, read_frame, write_frame,
+};
 use mbooloo::raft::{Config, Message, NodeId};
 use mbooloo::server::{ReadMode, ReqId, Server, ServerConfig, ServerOutput};
 use mbooloo::storage::Wal;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader, BufWriter};
 use tokio::net::{TcpListener, TcpStream};
@@ -37,13 +39,15 @@ struct Args {
     tick_ms: u64,
     snapshot_every: u64,
     no_fsync: bool,
+    voters: Option<Vec<NodeId>>,
 }
 
 fn usage() -> ! {
     eprintln!(
         "usage: mbooloo-node --id N --peers ID=ADDR,... --client ADDR --data DIR
                     [--read-mode log|readindex|lease] [--batch on|off] [--pipeline on|off]
-                    [--tick-ms 10] [--snapshot-every 10000] [--unsafe-no-fsync]"
+                    [--tick-ms 10] [--snapshot-every 10000] [--unsafe-no-fsync]
+                    [--voters 1,2,3]   (initial voters; default: every id in --peers)"
     );
     std::process::exit(2)
 }
@@ -60,6 +64,7 @@ fn parse_args() -> Args {
         tick_ms: 10,
         snapshot_every: 10_000,
         no_fsync: false,
+        voters: None,
     };
     let v: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -77,13 +82,27 @@ fn parse_args() -> Args {
             "--batch" => a.batch = next(&mut i) == "on",
             "--pipeline" => a.pipeline = next(&mut i) == "on",
             "--tick-ms" => a.tick_ms = next(&mut i).parse().unwrap_or_else(|_| usage()),
-            "--snapshot-every" => a.snapshot_every = next(&mut i).parse().unwrap_or_else(|_| usage()),
+            "--snapshot-every" => {
+                a.snapshot_every = next(&mut i).parse().unwrap_or_else(|_| usage())
+            }
             "--unsafe-no-fsync" => a.no_fsync = true,
+            "--voters" => {
+                a.voters = Some(
+                    next(&mut i)
+                        .split(',')
+                        .map(|x| x.parse().unwrap_or_else(|_| usage()))
+                        .collect(),
+                )
+            }
             _ => usage(),
         }
         i += 1;
     }
-    if a.id == 0 || a.client.is_empty() || a.data.as_os_str().is_empty() || !a.peers.iter().any(|p| p.0 == a.id) {
+    if a.id == 0
+        || a.client.is_empty()
+        || a.data.as_os_str().is_empty()
+        || !a.peers.iter().any(|p| p.0 == a.id)
+    {
         usage();
     }
     a
@@ -93,20 +112,25 @@ fn parse_args() -> Args {
 /// unreachable are dropped: Raft retransmits what matters.
 async fn peer_sender(me: NodeId, addr: String, mut rx: UnboundedReceiver<Message>) {
     loop {
-        let stream = match tokio::time::timeout(Duration::from_millis(300), TcpStream::connect(&addr)).await {
-            Ok(Ok(s)) => s,
-            _ => {
-                while rx.try_recv().is_ok() {}
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                if rx.is_closed() {
-                    return;
+        let stream =
+            match tokio::time::timeout(Duration::from_millis(300), TcpStream::connect(&addr)).await
+            {
+                Ok(Ok(s)) => s,
+                _ => {
+                    while rx.try_recv().is_ok() {}
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    if rx.is_closed() {
+                        return;
+                    }
+                    continue;
                 }
-                continue;
-            }
-        };
+            };
         let _ = stream.set_nodelay(true);
         let mut w = BufWriter::with_capacity(1 << 16, stream);
-        if write_frame(&mut w, &PeerFrame::Hello { from: me }).await.is_err() {
+        if write_frame(&mut w, &PeerFrame::Hello { from: me })
+            .await
+            .is_err()
+        {
             continue;
         }
         'conn: loop {
@@ -128,12 +152,16 @@ async fn peer_sender(me: NodeId, addr: String, mut rx: UnboundedReceiver<Message
 
 async fn peer_listener(l: TcpListener, tx: UnboundedSender<Event>) {
     loop {
-        let Ok((s, _)) = l.accept().await else { continue };
+        let Ok((s, _)) = l.accept().await else {
+            continue;
+        };
         let _ = s.set_nodelay(true);
         let tx = tx.clone();
         tokio::spawn(async move {
             let mut r = BufReader::with_capacity(1 << 16, s);
-            let Ok(PeerFrame::Hello { from }) = read_frame(&mut r).await else { return };
+            let Ok(PeerFrame::Hello { from }) = read_frame(&mut r).await else {
+                return;
+            };
             while let Ok(PeerFrame::Msg(m)) = read_frame(&mut r).await {
                 if tx.send(Event::Peer(from, m)).is_err() {
                     return;
@@ -146,7 +174,9 @@ async fn peer_listener(l: TcpListener, tx: UnboundedSender<Event>) {
 async fn client_listener(l: TcpListener, tx: UnboundedSender<Event>) {
     let ids = Arc::new(AtomicU64::new(1));
     loop {
-        let Ok((s, _)) = l.accept().await else { continue };
+        let Ok((s, _)) = l.accept().await else {
+            continue;
+        };
         let _ = s.set_nodelay(true);
         let conn = ids.fetch_add(1, Ordering::Relaxed);
         let (r, w) = s.into_split();
@@ -193,17 +223,37 @@ async fn main() {
         max_inflight: if a.pipeline { 64 } else { 1 },
         ..Config::default()
     };
-    let cfg = ServerConfig { raft, read_mode: a.read_mode, snapshot_every: a.snapshot_every };
-    let ids: Vec<NodeId> = a.peers.iter().map(|p| p.0).collect();
-    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64 ^ a.id;
-    let restored = (rec.hs.term, rec.entries.len(), rec.snapshot.as_ref().map(|s| s.0.index));
+    let cfg = ServerConfig {
+        raft,
+        read_mode: a.read_mode,
+        snapshot_every: a.snapshot_every,
+    };
+    let ids: Vec<NodeId> = a
+        .voters
+        .clone()
+        .unwrap_or_else(|| a.peers.iter().map(|p| p.0).collect());
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64
+        ^ a.id;
+    let restored = (
+        rec.hs.term,
+        rec.entries.len(),
+        rec.snapshot.as_ref().map(|s| s.0.index),
+    );
     let mut server = Server::restore(a.id, ids, cfg, seed, rec.hs, rec.snapshot, rec.entries);
-    eprintln!("node {} up: term {}, {} log entries, snapshot {:?}", a.id, restored.0, restored.1, restored.2);
+    eprintln!(
+        "node {} up: term {}, {} log entries, snapshot {:?}",
+        a.id, restored.0, restored.1, restored.2
+    );
 
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
     let my_addr = &a.peers.iter().find(|p| p.0 == a.id).unwrap().1;
     let pl = TcpListener::bind(my_addr).await.expect("bind peer address");
-    let cl = TcpListener::bind(&a.client).await.expect("bind client address");
+    let cl = TcpListener::bind(&a.client)
+        .await
+        .expect("bind client address");
     tokio::spawn(peer_listener(pl, tx.clone()));
     tokio::spawn(client_listener(cl, tx.clone()));
     let mut peer_tx: HashMap<NodeId, UnboundedSender<Message>> = HashMap::new();
@@ -223,41 +273,49 @@ async fn main() {
 
     loop {
         let mut out = ServerOutput::default();
-        let mut handle = |ev: Event, server: &mut Server, out: &mut ServerOutput, wal: &Wal| match ev {
-            Event::Peer(from, m) => server.step(from, m, out),
-            Event::Connected(c, w) => {
-                conns.insert(c, w);
-            }
-            Event::Gone(c) => {
-                conns.remove(&c);
-            }
-            Event::Client(c, ClientFrame::Request { id, cmd }) => {
-                next_rid += 1;
-                rids.insert(next_rid, (c, id));
-                server.request(next_rid, cmd, out);
-            }
-            Event::Client(c, ClientFrame::Status { id }) => {
-                let n = &server.node;
-                let status = NodeStatus {
-                    id: n.id(),
-                    role: format!("{:?}", n.role()),
-                    term: n.term(),
-                    leader: n.leader(),
-                    commit: n.commit_index(),
-                    applied: server.applied_index(),
-                    last_index: n.last_index(),
-                    snapshot_index: n.snapshot_meta().index,
-                    keys: server.sm.len(),
-                    fsyncs: wal.fsyncs,
-                };
-                if let Some(w) = conns.get(&c) {
-                    let _ = w.send(ServerFrame::Status { id, status });
+        let mut handle =
+            |ev: Event, server: &mut Server, out: &mut ServerOutput, wal: &Wal| match ev {
+                Event::Peer(from, m) => server.step(from, m, out),
+                Event::Connected(c, w) => {
+                    conns.insert(c, w);
                 }
-            }
-            Event::Client(_, ClientFrame::TransferLeadership { to, .. }) => {
-                server.transfer_leadership(to, out);
-            }
-        };
+                Event::Gone(c) => {
+                    conns.remove(&c);
+                }
+                Event::Client(c, ClientFrame::Request { id, cmd }) => {
+                    next_rid += 1;
+                    rids.insert(next_rid, (c, id));
+                    server.request(next_rid, cmd, out);
+                }
+                Event::Client(c, ClientFrame::Status { id }) => {
+                    let n = &server.node;
+                    let status = NodeStatus {
+                        id: n.id(),
+                        role: format!("{:?}", n.role()),
+                        term: n.term(),
+                        leader: n.leader(),
+                        commit: n.commit_index(),
+                        applied: server.applied_index(),
+                        last_index: n.last_index(),
+                        snapshot_index: n.snapshot_meta().index,
+                        keys: server.sm.len(),
+                        fsyncs: wal.fsyncs,
+                        voters: n.voters().to_vec(),
+                    };
+                    if let Some(w) = conns.get(&c) {
+                        let _ = w.send(ServerFrame::Status { id, status });
+                    }
+                }
+                Event::Client(_, ClientFrame::TransferLeadership { to, .. }) => {
+                    server.transfer_leadership(to, out);
+                }
+                Event::Client(c, ClientFrame::ConfChange { id, change }) => {
+                    let result = server.conf_change(change, out);
+                    if let Some(w) = conns.get(&c) {
+                        let _ = w.send(ServerFrame::Admin { id, result });
+                    }
+                }
+            };
         tokio::select! {
             _ = tick.tick() => server.tick(&mut out),
             ev = rx.recv() => match ev {

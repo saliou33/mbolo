@@ -99,7 +99,9 @@ impl Wal {
             if crc32fast::hash(payload) != crc {
                 break;
             }
-            let Ok(r) = bincode::deserialize::<Record>(payload) else { break };
+            let Ok(r) = bincode::deserialize::<Record>(payload) else {
+                break;
+            };
             match r {
                 Record::HardState(h) => rec.hs = h,
                 Record::Truncate { from } => log.retain(|e| e.index < from),
@@ -130,7 +132,10 @@ impl Wal {
             contiguous.push(e);
         }
         rec.entries = contiguous;
-        let file = OpenOptions::new().create(true).append(true).open(&wal_path)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&wal_path)?;
         let wal = Wal {
             dir: dir.to_path_buf(),
             file: BufWriter::with_capacity(1 << 20, file),
@@ -158,7 +163,8 @@ impl Wal {
                 }
                 Persist::Truncate { from } => {
                     self.log.retain(|e| e.index < *from);
-                    self.file.write_all(&encode(&Record::Truncate { from: *from }))?;
+                    self.file
+                        .write_all(&encode(&Record::Truncate { from: *from }))?;
                     dirty = true;
                 }
                 Persist::Append(es) => {
@@ -204,7 +210,9 @@ impl Wal {
         }
         self.file.flush()?;
         write_atomic(&self.dir, "wal.log", &w)?;
-        let file = OpenOptions::new().append(true).open(self.dir.join("wal.log"))?;
+        let file = OpenOptions::new()
+            .append(true)
+            .open(self.dir.join("wal.log"))?;
         self.file = BufWriter::with_capacity(1 << 20, file);
         Ok(())
     }
@@ -221,7 +229,7 @@ mod tests {
     }
 
     fn e(i: Index, t: u64) -> Entry {
-        Entry { index: i, term: t, data: vec![i as u8; 10] }
+        Entry::new(i, t, vec![i as u8; 10])
     }
 
     #[test]
@@ -229,13 +237,35 @@ mod tests {
         let d = tmpdir("recover");
         {
             let (mut w, _) = Wal::open(&d).unwrap();
-            w.persist(&[Persist::HardState(HardState { term: 3, voted_for: Some(2) }), Persist::Append(vec![e(1, 1), e(2, 1), e(3, 2)])])
-                .unwrap();
-            w.persist(&[Persist::Truncate { from: 3 }, Persist::Append(vec![e(3, 3)])]).unwrap();
+            w.persist(&[
+                Persist::HardState(HardState {
+                    term: 3,
+                    voted_for: Some(2),
+                }),
+                Persist::Append(vec![e(1, 1), e(2, 1), e(3, 2)]),
+            ])
+            .unwrap();
+            w.persist(&[
+                Persist::Truncate { from: 3 },
+                Persist::Append(vec![e(3, 3)]),
+            ])
+            .unwrap();
         }
         let (_, r) = Wal::open(&d).unwrap();
-        assert_eq!(r.hs, HardState { term: 3, voted_for: Some(2) });
-        assert_eq!(r.entries.iter().map(|x| (x.index, x.term)).collect::<Vec<_>>(), vec![(1, 1), (2, 1), (3, 3)]);
+        assert_eq!(
+            r.hs,
+            HardState {
+                term: 3,
+                voted_for: Some(2)
+            }
+        );
+        assert_eq!(
+            r.entries
+                .iter()
+                .map(|x| (x.index, x.term))
+                .collect::<Vec<_>>(),
+            vec![(1, 1), (2, 1), (3, 3)]
+        );
     }
 
     #[test]
@@ -249,14 +279,25 @@ mod tests {
         // Chop the last record in half, as a crash during write would.
         let p = d.join("wal.log");
         let len = fs::metadata(&p).unwrap().len();
-        OpenOptions::new().write(true).open(&p).unwrap().set_len(len - 7).unwrap();
+        OpenOptions::new()
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .set_len(len - 7)
+            .unwrap();
         let (mut w, r) = Wal::open(&d).unwrap();
         assert_eq!(r.entries.len(), 1);
         // New appends after recovery are readable.
         w.persist(&[Persist::Append(vec![e(2, 2)])]).unwrap();
         drop(w);
         let (_, r) = Wal::open(&d).unwrap();
-        assert_eq!(r.entries.iter().map(|x| (x.index, x.term)).collect::<Vec<_>>(), vec![(1, 1), (2, 2)]);
+        assert_eq!(
+            r.entries
+                .iter()
+                .map(|x| (x.index, x.term))
+                .collect::<Vec<_>>(),
+            vec![(1, 1), (2, 2)]
+        );
     }
 
     #[test]
@@ -281,13 +322,26 @@ mod tests {
         let d = tmpdir("snap");
         {
             let (mut w, _) = Wal::open(&d).unwrap();
-            w.persist(&[Persist::HardState(HardState { term: 2, voted_for: None }), Persist::Append((1..=10).map(|i| e(i, 2)).collect())])
-                .unwrap();
-            w.persist(&[Persist::Snapshot { meta: SnapshotMeta { index: 6, term: 2 }, data: b"sm".to_vec() }]).unwrap();
+            w.persist(&[
+                Persist::HardState(HardState {
+                    term: 2,
+                    voted_for: None,
+                }),
+                Persist::Append((1..=10).map(|i| e(i, 2)).collect()),
+            ])
+            .unwrap();
+            w.persist(&[Persist::Snapshot {
+                meta: SnapshotMeta { index: 6, term: 2 },
+                data: b"sm".to_vec(),
+            }])
+            .unwrap();
             w.persist(&[Persist::Append(vec![e(11, 2)])]).unwrap();
         }
         let (_, r) = Wal::open(&d).unwrap();
-        assert_eq!(r.snapshot.as_ref().unwrap().0, SnapshotMeta { index: 6, term: 2 });
+        assert_eq!(
+            r.snapshot.as_ref().unwrap().0,
+            SnapshotMeta { index: 6, term: 2 }
+        );
         assert_eq!(r.snapshot.unwrap().1, b"sm".to_vec());
         assert_eq!(r.entries.first().unwrap().index, 7);
         assert_eq!(r.entries.last().unwrap().index, 11);
@@ -299,10 +353,14 @@ mod tests {
         let d = tmpdir("install");
         {
             let (mut w, _) = Wal::open(&d).unwrap();
-            w.persist(&[Persist::Append((1..=5).map(|i| e(i, 1)).collect())]).unwrap();
+            w.persist(&[Persist::Append((1..=5).map(|i| e(i, 1)).collect())])
+                .unwrap();
             // A follower receiving a snapshot that does not match its log.
             w.persist(&[
-                Persist::Snapshot { meta: SnapshotMeta { index: 8, term: 3 }, data: vec![] },
+                Persist::Snapshot {
+                    meta: SnapshotMeta { index: 8, term: 3 },
+                    data: vec![],
+                },
                 Persist::Truncate { from: 9 },
             ])
             .unwrap();
@@ -310,6 +368,9 @@ mod tests {
         }
         let (_, r) = Wal::open(&d).unwrap();
         assert_eq!(r.snapshot.unwrap().0.index, 8);
-        assert_eq!(r.entries.iter().map(|x| x.index).collect::<Vec<_>>(), vec![9]);
+        assert_eq!(
+            r.entries.iter().map(|x| x.index).collect::<Vec<_>>(),
+            vec![9]
+        );
     }
 }
