@@ -1,0 +1,22 @@
+{
+  "bugs": "Bugs { forget_vote: false, commit_old_term: false, truncate_on_append: false, skip_log_check: false, read_without_quorum: false, long_lease: true }",
+  "crashes": 9110,
+  "dropped": 1010138,
+  "elections": 11426,
+  "events": 28318740,
+  "failed_seeds": [],
+  "first_failure": null,
+  "fsync_lies": false,
+  "messages": 11678374,
+  "ops_indeterminate": 6,
+  "ops_ok": 1735397,
+  "partitions": 6127,
+  "read_mode": "Lease",
+  "runs": 2000,
+  "seeds": [
+    0,
+    2000
+  ],
+  "torn_crashes": 5136,
+  "wall_seconds": 18.213257875
+}

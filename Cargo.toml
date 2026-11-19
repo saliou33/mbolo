@@ -25,3 +25,11 @@ path = "src/bin/node.rs"
 [[bin]]
 name = "mbooloo-cli"
 path = "src/bin/cli.rs"
+
+[[bin]]
+name = "mbooloo-jepsen"
+path = "src/bin/jepsen.rs"
+
+[[bin]]
+name = "mbooloo-bench"
+path = "src/bin/bench.rs"
