@@ -227,6 +227,11 @@ impl Default for Config {
 struct Progress {
     next: Index,
     matched: Index,
+    /// Probe: we do not know where the follower's log diverges, so send one
+    /// message at a time. Replicate: pipeline a window of entries. (The
+    /// same two states as etcd/raft.)
+    probing: bool,
+    probe_sent: bool,
     snapshot_inflight: bool,
     /// Matched advanced since the last heartbeat round.
     progressed: bool,
@@ -270,6 +275,7 @@ pub struct Node {
     quorum_elapsed: u64,
     last_leader_contact: Option<u64>,
     votes: BTreeSet<NodeId>,
+    vote_rejections: BTreeSet<NodeId>,
 
     // Leader state.
     progress: BTreeMap<NodeId, Progress>,
@@ -320,6 +326,7 @@ impl Node {
             quorum_elapsed: 0,
             last_leader_contact: None,
             votes: BTreeSet::new(),
+            vote_rejections: BTreeSet::new(),
             progress: BTreeMap::new(),
             read_seq: 0,
             read_seq_tick: BTreeMap::new(),
@@ -438,6 +445,10 @@ impl Node {
                 self.election_elapsed += 1;
                 if self.election_elapsed >= self.election_timeout {
                     self.campaign(self.cfg.pre_vote, false, out);
+                } else if self.role != Role::Follower && self.election_elapsed % self.cfg.heartbeat_ticks == 0 {
+                    // Vote requests and answers can be lost: ask again
+                    // whoever has not answered yet.
+                    self.request_votes(out);
                 }
             }
         }
@@ -636,6 +647,7 @@ impl Node {
         self.reset_election_timer();
         self.leader = None;
         self.votes.clear();
+        self.vote_rejections.clear();
         self.votes.insert(self.id);
         self.transfer_campaign = transfer;
         let req_term = if pre {
@@ -656,13 +668,19 @@ impl Node {
             }
             return;
         }
-        let (lli, llt) = (self.last_index(), self.last_term());
+        let _ = req_term;
+        self.request_votes(out);
+    }
+
+    fn request_votes(&mut self, out: &mut Output) {
+        let pre = self.role == Role::PreCandidate;
+        let term = if pre { self.term + 1 } else { self.term };
+        let (lli, llt, transfer) = (self.last_index(), self.last_term(), self.transfer_campaign);
         for p in self.peers.clone() {
-            self.send(
-                p,
-                Message::RequestVote { term: req_term, last_log_index: lli, last_log_term: llt, pre_vote: pre, transfer },
-                out,
-            );
+            if self.votes.contains(&p) || self.vote_rejections.contains(&p) {
+                continue;
+            }
+            self.send(p, Message::RequestVote { term, last_log_index: lli, last_log_term: llt, pre_vote: pre, transfer }, out);
         }
     }
 
@@ -690,7 +708,11 @@ impl Node {
 
     fn handle_vote_resp(&mut self, from: NodeId, mterm: Term, granted: bool, pre: bool, out: &mut Output) {
         if pre {
-            if self.role != Role::PreCandidate || !granted || mterm != self.term + 1 {
+            if self.role != Role::PreCandidate {
+                return;
+            }
+            if !granted || mterm != self.term + 1 {
+                self.vote_rejections.insert(from);
                 return;
             }
             self.votes.insert(from);
@@ -700,7 +722,11 @@ impl Node {
             }
             return;
         }
-        if self.role != Role::Candidate || mterm != self.term || !granted {
+        if self.role != Role::Candidate || mterm != self.term {
+            return;
+        }
+        if !granted {
+            self.vote_rejections.insert(from);
             return;
         }
         self.votes.insert(from);
@@ -744,7 +770,7 @@ impl Node {
         self.progress = self
             .peers
             .iter()
-            .map(|&p| (p, Progress { next, ..Default::default() }))
+            .map(|&p| (p, Progress { next, probing: true, ..Default::default() }))
             .collect();
         // Commit a no-op of our own term: entries from earlier terms can only
         // be committed indirectly, through an entry of the current term (§5.4.2).
@@ -784,7 +810,10 @@ impl Node {
             // Pipeline window in entries; acks are cumulative (match_index),
             // so a lost ack is repaired by any later one.
             let window = (self.cfg.max_inflight.max(1) * self.cfg.max_entries_per_msg.max(1)) as Index;
-            if p.snapshot_inflight || p.next - 1 - p.matched >= window || p.next > last {
+            if p.snapshot_inflight || p.next > last || (p.probing && p.probe_sent) {
+                return;
+            }
+            if !p.probing && p.next - 1 - p.matched >= window {
                 return;
             }
             if p.next <= self.snap.index {
@@ -806,9 +835,13 @@ impl Node {
                 commit,
                 read_seq: self.read_seq,
             };
-            let p = self.progress.get_mut(&peer).unwrap();
-            p.next += n;
             self.send(peer, msg, out);
+            let p = self.progress.get_mut(&peer).unwrap();
+            if p.probing {
+                p.probe_sent = true;
+                return;
+            }
+            p.next += n;
         }
     }
 
@@ -844,10 +877,12 @@ impl Node {
             let p = self.progress.get_mut(&peer).unwrap();
             // Messages or acks may have been lost: if nothing moved for two
             // rounds, rewind and resend from the last known match.
+            p.probe_sent = false;
             if (p.next > p.matched + 1 || p.snapshot_inflight) && !p.progressed && p.matched < last {
                 p.stalled_rounds += 1;
                 if p.stalled_rounds >= 2 {
                     p.next = p.matched + 1;
+                    p.probing = true;
                     p.snapshot_inflight = false;
                     p.stalled_rounds = 0;
                 }
@@ -989,6 +1024,12 @@ impl Node {
                 p.matched = match_index;
                 p.progressed = true;
             }
+            // The probe landed (not merely a heartbeat at the old match point):
+            // we know where the follower is, start pipelining.
+            if p.probing && match_index + 1 >= p.next {
+                p.probing = false;
+                p.probe_sent = false;
+            }
             p.next = p.next.max(p.matched + 1);
             self.maybe_commit(out);
             if let Some((t, _)) = self.transferring {
@@ -998,8 +1039,10 @@ impl Node {
                 }
             }
         } else {
-            if reject_index <= p.matched {
-                return; // stale rejection
+            // Stale rejections must be ignored, or every rejection of a
+            // pipelined burst restarts the whole window (a message storm).
+            if reject_index <= p.matched || (p.probing && reject_index + 1 != p.next) {
+                return;
             }
             let mut next = conflict_index;
             if let Some(ct) = conflict_term {
@@ -1014,6 +1057,8 @@ impl Node {
             }
             let p = self.progress.get_mut(&from).unwrap();
             p.next = next.min(reject_index).max(p.matched + 1);
+            p.probing = true;
+            p.probe_sent = false;
         }
         self.send_entries(from, out);
     }
@@ -1062,6 +1107,8 @@ impl Node {
         }
         p.next = p.matched + 1;
         p.snapshot_inflight = false;
+        p.probing = false;
+        p.probe_sent = false;
         self.maybe_commit(out);
         self.send_entries(from, out);
     }
