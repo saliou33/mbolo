@@ -25,8 +25,13 @@ fn pct(sorted: &[u64], p: f64) -> f64 {
     sorted[i] as f64 / 1000.0 // us -> ms
 }
 
-fn append(out: &str, j: serde_json::Value) {
+fn loadavg() -> f64 {
+    std::fs::read_to_string("/proc/loadavg").ok().and_then(|s| s.split_whitespace().next()?.parse().ok()).unwrap_or(-1.0)
+}
+
+fn append(out: &str, mut j: serde_json::Value) {
     use std::io::Write;
+    j["loadavg_1m"] = json!(loadavg());
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(out).unwrap();
     writeln!(f, "{j}").unwrap();
     println!("{j}");
