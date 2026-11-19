@@ -2,9 +2,12 @@
 //!   get KEY | put KEY VALUE | cas KEY FROM|- TO | status | transfer TO
 use mbooloo::client::Client;
 use mbooloo::kv::{Op, OpResult};
+use mbooloo::raft::ConfChange;
 
 fn usage() -> ! {
-    eprintln!("usage: mbooloo-cli [--nodes A,B,C] get KEY | put KEY VALUE | cas KEY FROM|- TO | status | transfer TO");
+    eprintln!(
+        "usage: mbooloo-cli [--nodes A,B,C] get KEY | put KEY VALUE | cas KEY FROM|- TO | status | transfer TO | add N | remove N"
+    );
     std::process::exit(2)
 }
 
@@ -20,17 +23,32 @@ async fn main() {
         args.drain(..2);
     }
     let addrs: Vec<String> = nodes.split(',').map(String::from).collect();
-    let client_id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64;
+    let client_id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
     let mut c = Client::new(addrs.clone(), client_id);
-    let op = match args.iter().map(|s| s.as_str()).collect::<Vec<_>>().as_slice() {
+    let op = match args
+        .iter()
+        .map(|s| s.as_str())
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
         ["get", k] => Op::Get { key: k.to_string() },
-        ["put", k, v] => Op::Put { key: k.to_string(), value: v.to_string() },
-        ["cas", k, f, t] => Op::Cas { key: k.to_string(), from: (*f != "-").then(|| f.to_string()), to: t.to_string() },
+        ["put", k, v] => Op::Put {
+            key: k.to_string(),
+            value: v.to_string(),
+        },
+        ["cas", k, f, t] => Op::Cas {
+            key: k.to_string(),
+            from: (*f != "-").then(|| f.to_string()),
+            to: t.to_string(),
+        },
         ["status"] => {
             for n in 1..=addrs.len() as u64 {
                 match c.status(n).await {
                     Ok(s) => println!(
-                        "node {}: {:<9} term {:<4} leader {:<5} commit {:<8} applied {:<8} last {:<8} snapshot {:<8} keys {} fsyncs {}",
+                        "node {}: {:<9} term {:<4} leader {:<5} commit {:<8} applied {:<8} last {:<8} snapshot {:<8} keys {} fsyncs {} voters {:?}",
                         s.id,
                         s.role,
                         s.term,
@@ -40,9 +58,34 @@ async fn main() {
                         s.last_index,
                         s.snapshot_index,
                         s.keys,
-                        s.fsyncs
+                        s.fsyncs,
+                        s.voters
                     ),
                     Err(e) => println!("node {n}: down ({e})"),
+                }
+            }
+            return;
+        }
+        [cmd @ ("add" | "remove"), n] => {
+            let n: u64 = n.parse().unwrap_or_else(|_| usage());
+            let change = if *cmd == "add" {
+                ConfChange::AddVoter(n)
+            } else {
+                ConfChange::RemoveVoter(n)
+            };
+            let Some(l) = c.find_leader().await else {
+                eprintln!("no leader");
+                std::process::exit(1)
+            };
+            match c.conf_change(l, change).await {
+                Ok(Ok(idx)) => println!("leader {l} proposed {change:?} at log index {idx}"),
+                Ok(Err(e)) => {
+                    eprintln!("refused: {e}");
+                    std::process::exit(1)
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1)
                 }
             }
             return;

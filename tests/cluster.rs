@@ -6,7 +6,10 @@ use std::process::{Child, Command};
 use std::time::Duration;
 
 fn spawn(i: u64, base: u16, dir: &std::path::Path) -> Child {
-    let peers = (1..=3).map(|j| format!("{j}=127.0.0.1:{}", base + j as u16)).collect::<Vec<_>>().join(",");
+    let peers = (1..=3)
+        .map(|j| format!("{j}=127.0.0.1:{}", base + j as u16))
+        .collect::<Vec<_>>()
+        .join(",");
     Command::new(env!("CARGO_BIN_EXE_mbooloo-node"))
         .args(["--id", &i.to_string(), "--peers", &peers])
         .args(["--client", &format!("127.0.0.1:{}", base + 100 + i as u16)])
@@ -23,18 +26,37 @@ async fn kill_leader_and_recover() {
     let dir = std::env::temp_dir().join(format!("mbooloo-it-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut nodes: Vec<Child> = (1..=3).map(|i| spawn(i, base, &dir)).collect();
-    let addrs: Vec<String> = (1..=3).map(|i| format!("127.0.0.1:{}", base + 100 + i)).collect();
+    let addrs: Vec<String> = (1..=3)
+        .map(|i| format!("127.0.0.1:{}", base + 100 + i))
+        .collect();
     let mut c = Client::new(addrs.clone(), 1);
     for k in 0..120 {
-        assert_eq!(c.call(Op::Put { key: format!("k{}", k % 7), value: k.to_string() }).await, Ok(OpResult::Ok));
+        assert_eq!(
+            c.call(Op::Put {
+                key: format!("k{}", k % 7),
+                value: k.to_string()
+            })
+            .await,
+            Ok(OpResult::Ok)
+        );
     }
     let leader = c.find_leader().await.expect("leader");
     nodes[leader as usize - 1].kill().unwrap(); // SIGKILL
     nodes[leader as usize - 1].wait().unwrap();
     for k in 120..150 {
-        assert_eq!(c.call(Op::Put { key: format!("k{}", k % 7), value: k.to_string() }).await, Ok(OpResult::Ok));
+        assert_eq!(
+            c.call(Op::Put {
+                key: format!("k{}", k % 7),
+                value: k.to_string()
+            })
+            .await,
+            Ok(OpResult::Ok)
+        );
     }
-    assert_eq!(c.call(Op::Get { key: "k2".into() }).await, Ok(OpResult::Value(Some("149".into()))));
+    assert_eq!(
+        c.call(Op::Get { key: "k2".into() }).await,
+        Ok(OpResult::Value(Some("149".into())))
+    );
     nodes[leader as usize - 1] = spawn(leader, base, &dir);
     let mut ok = false;
     for _ in 0..50 {

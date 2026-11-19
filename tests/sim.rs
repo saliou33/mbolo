@@ -1,7 +1,7 @@
 //! The simulator as a test suite: determinism, a batch of clean seeds, and a
 //! check that a known-bad mutation is caught.
 use mbooloo::server::ReadMode;
-use mbooloo::sim::{run_seed, SimConfig, MS};
+use mbooloo::sim::{MS, SimConfig, run_seed};
 
 fn cfg(seed: u64) -> SimConfig {
     let mut c = SimConfig::new(seed);

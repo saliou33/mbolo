@@ -8,10 +8,19 @@ pub type ClientId = u64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Op {
-    Get { key: String },
-    Put { key: String, value: String },
+    Get {
+        key: String,
+    },
+    Put {
+        key: String,
+        value: String,
+    },
     /// Set `key` to `to` if its current value equals `from` (None = absent).
-    Cas { key: String, from: Option<String>, to: String },
+    Cas {
+        key: String,
+        from: Option<String>,
+        to: String,
+    },
 }
 
 impl Op {
@@ -112,13 +121,28 @@ mod tests {
     use super::*;
 
     fn put(client: u64, seq: u64, k: &str, v: &str) -> Command {
-        Command { client, seq, op: Op::Put { key: k.into(), value: v.into() } }
+        Command {
+            client,
+            seq,
+            op: Op::Put {
+                key: k.into(),
+                value: v.into(),
+            },
+        }
     }
 
     #[test]
     fn retried_command_applies_once() {
         let mut sm = StateMachine::default();
-        let cas = Command { client: 1, seq: 1, op: Op::Cas { key: "k".into(), from: None, to: "a".into() } };
+        let cas = Command {
+            client: 1,
+            seq: 1,
+            op: Op::Cas {
+                key: "k".into(),
+                from: None,
+                to: "a".into(),
+            },
+        };
         assert_eq!(sm.apply(&cas), Some(OpResult::Cas(true)));
         // The retry finds the key already set, but must report the original result.
         assert_eq!(sm.apply(&cas), Some(OpResult::Cas(true)));

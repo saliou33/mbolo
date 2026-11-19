@@ -7,7 +7,10 @@
 //! 3. then deliver `out.responses` to clients.
 
 use crate::kv::{Command, Op, OpResult, StateMachine};
-use crate::raft::{Apply, Config, Entry, HardState, Index, Message, Node, NodeId, Output, SnapshotMeta, Term};
+use crate::raft::{
+    Apply, ConfChange, Config, Entry, HardState, Index, Message, Node, NodeId, Output,
+    SnapshotMeta, Term, unwrap_snapshot,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -54,7 +57,11 @@ pub struct ServerConfig {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        ServerConfig { raft: Config::default(), read_mode: ReadMode::ReadIndex, snapshot_every: 1000 }
+        ServerConfig {
+            raft: Config::default(),
+            read_mode: ReadMode::ReadIndex,
+            snapshot_every: 1000,
+        }
     }
 }
 
@@ -90,7 +97,7 @@ impl Server {
         entries: Vec<Entry>,
     ) -> Server {
         let (sm, sm_index) = match &snapshot {
-            Some((meta, data)) => (StateMachine::restore(data), meta.index),
+            Some((meta, data)) => (StateMachine::restore(&unwrap_snapshot(data).1), meta.index),
             None => (StateMachine::default(), 0),
         };
         let node = Node::restore(id, peers, cfg.raft.clone(), seed, hs, snapshot, entries);
@@ -127,6 +134,16 @@ impl Server {
         self.post(out);
     }
 
+    pub fn conf_change(
+        &mut self,
+        change: ConfChange,
+        out: &mut ServerOutput,
+    ) -> Result<Index, String> {
+        let r = self.node.propose_conf_change(change, &mut out.raft);
+        self.post(out);
+        r
+    }
+
     pub fn transfer_leadership(&mut self, to: NodeId, out: &mut ServerOutput) -> bool {
         let ok = self.node.transfer_leadership(to, &mut out.raft);
         self.post(out);
@@ -139,7 +156,8 @@ impl Server {
                 ReadMode::Log => {}
                 ReadMode::Lease if self.node.lease_valid() => {
                     let v = self.sm.get(key);
-                    out.responses.push((rid, Response::Done(OpResult::Value(v))));
+                    out.responses
+                        .push((rid, Response::Done(OpResult::Value(v))));
                     return;
                 }
                 ReadMode::ReadIndex | ReadMode::Lease => {
@@ -173,7 +191,11 @@ impl Server {
                 Apply::Snapshot { meta, data } => {
                     self.sm = StateMachine::restore(&data);
                     self.sm_index = meta.index;
-                    let stale: Vec<Index> = self.pending_writes.range(..=meta.index).map(|(i, _)| *i).collect();
+                    let stale: Vec<Index> = self
+                        .pending_writes
+                        .range(..=meta.index)
+                        .map(|(i, _)| *i)
+                        .collect();
                     for i in stale {
                         let (rid, _) = self.pending_writes.remove(&i).unwrap();
                         out.responses.push((rid, Response::Retry));
@@ -188,7 +210,8 @@ impl Server {
         }
         for ctx in std::mem::take(&mut out.raft.dropped_reads) {
             if let Some((rid, _)) = self.pending_reads.remove(&ctx) {
-                out.responses.push((rid, Response::NotLeader(self.node.leader())));
+                out.responses
+                    .push((rid, Response::NotLeader(self.node.leader())));
             }
         }
         if !self.ready_reads.is_empty() {
@@ -196,7 +219,8 @@ impl Server {
             let sm = &self.sm;
             self.ready_reads.retain(|(idx, rid, key)| {
                 if *idx <= applied {
-                    out.responses.push((*rid, Response::Done(OpResult::Value(sm.get(key)))));
+                    out.responses
+                        .push((*rid, Response::Done(OpResult::Value(sm.get(key)))));
                     false
                 } else {
                     true

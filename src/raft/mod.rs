@@ -30,6 +30,40 @@ pub struct Entry {
     pub index: Index,
     /// Empty data is a no-op (the entry a new leader appends, §8).
     pub data: Vec<u8>,
+    /// A configuration entry: the new set of voters. Takes effect on every
+    /// node as soon as it is appended, committed or not (thesis §4.1).
+    #[serde(default)]
+    pub conf: Option<Vec<NodeId>>,
+}
+
+impl Entry {
+    pub fn new(index: Index, term: Term, data: Vec<u8>) -> Entry {
+        Entry {
+            index,
+            term,
+            data,
+            conf: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConfChange {
+    AddVoter(NodeId),
+    RemoveVoter(NodeId),
+}
+
+/// The core stores snapshots as (voters at the snapshot index, app data);
+/// storage treats the blob as opaque bytes.
+pub fn wrap_snapshot(voters: &[NodeId], app: &[u8]) -> Vec<u8> {
+    bincode::serialize(&(voters.to_vec(), app.to_vec())).unwrap()
+}
+
+pub fn unwrap_snapshot(blob: &[u8]) -> (Vec<NodeId>, Vec<u8>) {
+    if blob.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    bincode::deserialize(blob).expect("valid snapshot blob")
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,11 +157,16 @@ pub struct Envelope {
 pub enum Persist {
     HardState(HardState),
     /// Remove every entry with index >= `from`.
-    Truncate { from: Index },
+    Truncate {
+        from: Index,
+    },
     /// Append entries; they always directly follow the current last entry.
     Append(Vec<Entry>),
     /// Save the snapshot and drop every log entry with index <= meta.index.
-    Snapshot { meta: SnapshotMeta, data: Vec<u8> },
+    Snapshot {
+        meta: SnapshotMeta,
+        data: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,6 +226,9 @@ pub struct Bugs {
     pub read_without_quorum: bool,
     /// Leader lease much longer than the election timeout.
     pub long_lease: bool,
+    /// Allow a configuration change while another is uncommitted, and
+    /// before the leader has committed an entry in its term.
+    pub unsafe_conf_change: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -251,7 +293,12 @@ struct PendingRead {
 
 pub struct Node {
     id: NodeId,
+    /// Current voters (from the latest config entry, else the snapshot,
+    /// else the bootstrap list), and the same minus ourselves.
+    voters: Vec<NodeId>,
     peers: Vec<NodeId>,
+    snap_voters: Vec<NodeId>,
+    conf_index: Index,
     cfg: Config,
     rng: Rng,
 
@@ -289,14 +336,24 @@ pub struct Node {
 }
 
 impl Node {
-    pub fn new(id: NodeId, peers: Vec<NodeId>, cfg: Config, seed: u64) -> Node {
-        Self::restore(id, peers, cfg, seed, HardState::default(), None, Vec::new())
+    /// `voters` is the bootstrap configuration (it may or may not include
+    /// `id`; a node outside it waits to be added).
+    pub fn new(id: NodeId, voters: Vec<NodeId>, cfg: Config, seed: u64) -> Node {
+        Self::restore(
+            id,
+            voters,
+            cfg,
+            seed,
+            HardState::default(),
+            None,
+            Vec::new(),
+        )
     }
 
     /// Rebuild a node from durable state after a restart.
     pub fn restore(
         id: NodeId,
-        peers: Vec<NodeId>,
+        voters: Vec<NodeId>,
         cfg: Config,
         seed: u64,
         hs: HardState,
@@ -304,15 +361,27 @@ impl Node {
         entries: Vec<Entry>,
     ) -> Node {
         let (snap, snap_data) = snapshot.unwrap_or_default();
-        let peers: Vec<NodeId> = peers.into_iter().filter(|&p| p != id).collect();
+        let mut bootstrap = voters;
+        bootstrap.sort_unstable();
+        bootstrap.dedup();
+        let snap_voters = match unwrap_snapshot(&snap_data).0 {
+            v if v.is_empty() => bootstrap.clone(),
+            v => v,
+        };
         let mut n = Node {
             id,
-            peers,
+            voters: Vec::new(),
+            peers: Vec::new(),
+            snap_voters,
+            conf_index: 0,
             cfg,
             rng: Rng::new(seed ^ id.wrapping_mul(0x51_7CC1_B727_220A)),
             term: hs.term,
             voted_for: hs.voted_for,
-            log: entries.into_iter().filter(|e| e.index > snap.index).collect(),
+            log: entries
+                .into_iter()
+                .filter(|e| e.index > snap.index)
+                .collect(),
             snap,
             snap_data,
             commit: snap.index,
@@ -336,8 +405,104 @@ impl Node {
             transferring: None,
             transfer_campaign: false,
         };
+        n.refresh_conf();
         n.reset_election_timer();
         n
+    }
+
+    // ----- membership (single-server changes, thesis §4.1) ---------------
+
+    pub fn voters(&self) -> &[NodeId] {
+        &self.voters
+    }
+
+    pub fn is_voter(&self) -> bool {
+        self.voters.contains(&self.id)
+    }
+
+    /// Recompute the configuration from the log (the latest config entry
+    /// wins, even uncommitted) and adjust replication state.
+    fn refresh_conf(&mut self) {
+        let (voters, idx) = self
+            .log
+            .iter()
+            .rev()
+            .find_map(|e| e.conf.clone().map(|c| (c, e.index)))
+            .unwrap_or_else(|| (self.snap_voters.clone(), self.snap.index));
+        self.conf_index = idx;
+        if voters == self.voters {
+            return;
+        }
+        self.voters = voters;
+        self.peers = self
+            .voters
+            .iter()
+            .copied()
+            .filter(|&p| p != self.id)
+            .collect();
+        if self.role == Role::Leader {
+            let next = self.last_index() + 1;
+            let peers = self.peers.clone();
+            self.progress.retain(|p, _| peers.contains(p));
+            for p in peers {
+                self.progress.entry(p).or_insert(Progress {
+                    next,
+                    probing: true,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    /// Voters as of `index` (for snapshots).
+    fn voters_at(&self, index: Index) -> Vec<NodeId> {
+        self.log
+            .iter()
+            .rev()
+            .filter(|e| e.index <= index)
+            .find_map(|e| e.conf.clone())
+            .unwrap_or_else(|| self.snap_voters.clone())
+    }
+
+    /// Propose adding or removing one voter. One change at a time, and only
+    /// once this leader has committed an entry of its own term (the fix to
+    /// single-server changes described on raft-dev, 2015).
+    pub fn propose_conf_change(
+        &mut self,
+        change: ConfChange,
+        out: &mut Output,
+    ) -> Result<Index, String> {
+        if self.role != Role::Leader || self.transferring.is_some() {
+            return Err("not leader".into());
+        }
+        let unsafe_ok = self.cfg.bugs.unsafe_conf_change;
+        if self.conf_index > self.commit && !unsafe_ok {
+            return Err("a configuration change is already in progress".into());
+        }
+        if self.term_at(self.commit) != Some(self.term) && !unsafe_ok {
+            return Err("leader has not committed an entry in its term yet".into());
+        }
+        let mut voters = self.voters.clone();
+        match change {
+            ConfChange::AddVoter(n) if !voters.contains(&n) => voters.push(n),
+            ConfChange::RemoveVoter(n) if voters.contains(&n) && voters.len() > 1 => {
+                voters.retain(|&v| v != n)
+            }
+            _ => return Err("no change".into()),
+        }
+        voters.sort_unstable();
+        let e = Entry {
+            term: self.term,
+            index: self.last_index() + 1,
+            data: Vec::new(),
+            conf: Some(voters),
+        };
+        let idx = e.index;
+        self.log.push(e.clone());
+        out.persist.push(Persist::Append(vec![e]));
+        self.refresh_conf();
+        self.maybe_commit(out);
+        Ok(idx)
     }
 
     // ----- introspection -------------------------------------------------
@@ -403,7 +568,14 @@ impl Node {
     }
 
     fn quorum(&self) -> usize {
-        (self.peers.len() + 1) / 2 + 1
+        self.voters.len() / 2 + 1
+    }
+
+    /// Our own vote/ack counts toward a quorum only if we are a voter (a
+    /// leader removing itself keeps leading until the change commits, but
+    /// does not count itself, thesis §4.2.2).
+    fn self_count(&self) -> usize {
+        usize::from(self.is_voter())
     }
 
     // ----- inputs --------------------------------------------------------
@@ -422,7 +594,8 @@ impl Node {
                     self.quorum_elapsed += 1;
                     if self.quorum_elapsed >= self.cfg.election_ticks_min {
                         self.quorum_elapsed = 0;
-                        let active = 1 + self.progress.values().filter(|p| p.active).count();
+                        let active =
+                            self.self_count() + self.progress.values().filter(|p| p.active).count();
                         for p in self.progress.values_mut() {
                             p.active = false;
                         }
@@ -442,10 +615,18 @@ impl Node {
                 }
             }
             _ => {
+                if !self.is_voter() {
+                    // Not (or no longer) in the configuration: never start
+                    // elections, just follow whoever leads.
+                    self.election_elapsed = 0;
+                    return;
+                }
                 self.election_elapsed += 1;
                 if self.election_elapsed >= self.election_timeout {
                     self.campaign(self.cfg.pre_vote, false, out);
-                } else if self.role != Role::Follower && self.election_elapsed % self.cfg.heartbeat_ticks == 0 {
+                } else if self.role != Role::Follower
+                    && self.election_elapsed % self.cfg.heartbeat_ticks == 0
+                {
                     // Vote requests and answers can be lost: ask again
                     // whoever has not answered yet.
                     self.request_votes(out);
@@ -457,11 +638,20 @@ impl Node {
     /// Propose a command. Returns (index, term) on the leader; the caller
     /// learns the outcome when the entry is applied. Entries are sent on the
     /// next `flush` (which batches proposals into one message per peer).
-    pub fn propose(&mut self, data: Vec<u8>, out: &mut Output) -> Result<(Index, Term), Option<NodeId>> {
+    pub fn propose(
+        &mut self,
+        data: Vec<u8>,
+        out: &mut Output,
+    ) -> Result<(Index, Term), Option<NodeId>> {
         if self.role != Role::Leader || self.transferring.is_some() {
             return Err(self.leader.filter(|&l| l != self.id));
         }
-        let e = Entry { term: self.term, index: self.last_index() + 1, data };
+        let e = Entry {
+            term: self.term,
+            index: self.last_index() + 1,
+            data,
+            conf: None,
+        };
         let r = (e.index, e.term);
         self.log.push(e.clone());
         out.persist.push(Persist::Append(vec![e]));
@@ -512,11 +702,16 @@ impl Node {
             return;
         }
         let term = self.term_at(index).expect("compact index in log");
+        let voters = self.voters_at(index);
         let drop = (index - self.snap.index) as usize;
         self.log.drain(..drop);
         self.snap = SnapshotMeta { index, term };
-        self.snap_data = data.clone();
-        out.persist.push(Persist::Snapshot { meta: self.snap, data });
+        self.snap_data = wrap_snapshot(&voters, &data);
+        self.snap_voters = voters;
+        out.persist.push(Persist::Snapshot {
+            meta: self.snap,
+            data: self.snap_data.clone(),
+        });
     }
 
     /// Hand leadership to `target` (thesis §3.10).
@@ -529,7 +724,11 @@ impl Node {
         self.lease_until = 0;
         let last = self.last_index();
         if self.progress[&target].matched == last {
-            out.messages.push(Envelope { from: self.id, to: target, msg: Message::TimeoutNow { term: self.term } });
+            out.messages.push(Envelope {
+                from: self.id,
+                to: target,
+                msg: Message::TimeoutNow { term: self.term },
+            });
         } else {
             self.send_entries(target, out);
         }
@@ -538,14 +737,20 @@ impl Node {
 
     /// Handle a message from a peer.
     pub fn step(&mut self, from: NodeId, msg: Message, out: &mut Output) {
-        if from == self.id || !self.peers.contains(&from) {
+        // Messages from nodes outside our configuration are accepted: a new
+        // node hears from a leader it does not know yet, and a removed node's
+        // answers are simply ignored below.
+        if from == self.id {
             return;
         }
         let mterm = msg.term();
 
         // Leader stickiness: while we hear from a live leader, ignore vote
         // requests (unless the leader itself asked for the election).
-        if let Message::RequestVote { transfer: false, .. } = msg {
+        if let Message::RequestVote {
+            transfer: false, ..
+        } = msg
+        {
             if self.cfg.check_quorum && self.in_lease() && mterm > self.term {
                 return;
             }
@@ -554,8 +759,14 @@ impl Node {
         if mterm > self.term {
             match &msg {
                 Message::RequestVote { pre_vote: true, .. } => {}
-                Message::RequestVoteResp { pre_vote: true, granted: true, .. } => {}
-                Message::AppendEntries { .. } | Message::InstallSnapshot { .. } | Message::TimeoutNow { .. } => {
+                Message::RequestVoteResp {
+                    pre_vote: true,
+                    granted: true,
+                    ..
+                } => {}
+                Message::AppendEntries { .. }
+                | Message::InstallSnapshot { .. }
+                | Message::TimeoutNow { .. } => {
                     self.become_follower(mterm, Some(from), out);
                 }
                 _ => self.become_follower(mterm, None, out),
@@ -578,12 +789,20 @@ impl Node {
                 ),
                 Message::InstallSnapshot { .. } => self.send(
                     from,
-                    Message::InstallSnapshotResp { term: self.term, match_index: 0, read_seq: 0 },
+                    Message::InstallSnapshotResp {
+                        term: self.term,
+                        match_index: 0,
+                        read_seq: 0,
+                    },
                     out,
                 ),
                 Message::RequestVote { pre_vote, .. } => self.send(
                     from,
-                    Message::RequestVoteResp { term: self.term, granted: false, pre_vote },
+                    Message::RequestVoteResp {
+                        term: self.term,
+                        granted: false,
+                        pre_vote,
+                    },
                     out,
                 ),
                 _ => {}
@@ -592,24 +811,55 @@ impl Node {
         }
 
         match msg {
-            Message::RequestVote { term, last_log_index, last_log_term, pre_vote, .. } => {
-                self.handle_request_vote(from, term, last_log_index, last_log_term, pre_vote, out)
-            }
-            Message::RequestVoteResp { term, granted, pre_vote } => {
-                self.handle_vote_resp(from, term, granted, pre_vote, out)
-            }
-            Message::AppendEntries { prev_index, prev_term, entries, commit, read_seq, .. } => {
-                self.handle_append(from, prev_index, prev_term, entries, commit, read_seq, out)
-            }
-            Message::AppendEntriesResp { success, match_index, reject_index, conflict_index, conflict_term, read_seq, .. } => {
-                self.handle_append_resp(from, success, match_index, reject_index, conflict_index, conflict_term, read_seq, out)
-            }
-            Message::InstallSnapshot { meta, data, read_seq, .. } => {
-                self.handle_install_snapshot(from, meta, data, read_seq, out)
-            }
-            Message::InstallSnapshotResp { match_index, read_seq, .. } => {
-                self.handle_snapshot_resp(from, match_index, read_seq, out)
-            }
+            Message::RequestVote {
+                term,
+                last_log_index,
+                last_log_term,
+                pre_vote,
+                ..
+            } => self.handle_request_vote(from, term, last_log_index, last_log_term, pre_vote, out),
+            Message::RequestVoteResp {
+                term,
+                granted,
+                pre_vote,
+            } => self.handle_vote_resp(from, term, granted, pre_vote, out),
+            Message::AppendEntries {
+                prev_index,
+                prev_term,
+                entries,
+                commit,
+                read_seq,
+                ..
+            } => self.handle_append(from, prev_index, prev_term, entries, commit, read_seq, out),
+            Message::AppendEntriesResp {
+                success,
+                match_index,
+                reject_index,
+                conflict_index,
+                conflict_term,
+                read_seq,
+                ..
+            } => self.handle_append_resp(
+                from,
+                success,
+                match_index,
+                reject_index,
+                conflict_index,
+                conflict_term,
+                read_seq,
+                out,
+            ),
+            Message::InstallSnapshot {
+                meta,
+                data,
+                read_seq,
+                ..
+            } => self.handle_install_snapshot(from, meta, data, read_seq, out),
+            Message::InstallSnapshotResp {
+                match_index,
+                read_seq,
+                ..
+            } => self.handle_snapshot_resp(from, match_index, read_seq, out),
             Message::TimeoutNow { .. } => {
                 if self.role != Role::Leader {
                     self.campaign(false, true, out);
@@ -635,12 +885,21 @@ impl Node {
 
     fn reset_election_timer(&mut self) {
         self.election_elapsed = 0;
-        self.election_timeout = self.rng.range(self.cfg.election_ticks_min, self.cfg.election_ticks_max);
+        self.election_timeout = self
+            .rng
+            .range(self.cfg.election_ticks_min, self.cfg.election_ticks_max);
     }
 
     fn persist_hard_state(&mut self, out: &mut Output) {
-        let voted_for = if self.cfg.bugs.forget_vote { None } else { self.voted_for };
-        out.persist.push(Persist::HardState(HardState { term: self.term, voted_for }));
+        let voted_for = if self.cfg.bugs.forget_vote {
+            None
+        } else {
+            self.voted_for
+        };
+        out.persist.push(Persist::HardState(HardState {
+            term: self.term,
+            voted_for,
+        }));
     }
 
     fn campaign(&mut self, pre: bool, transfer: bool, out: &mut Output) {
@@ -680,20 +939,47 @@ impl Node {
             if self.votes.contains(&p) || self.vote_rejections.contains(&p) {
                 continue;
             }
-            self.send(p, Message::RequestVote { term, last_log_index: lli, last_log_term: llt, pre_vote: pre, transfer }, out);
+            self.send(
+                p,
+                Message::RequestVote {
+                    term,
+                    last_log_index: lli,
+                    last_log_term: llt,
+                    pre_vote: pre,
+                    transfer,
+                },
+                out,
+            );
         }
     }
 
-    fn handle_request_vote(&mut self, from: NodeId, mterm: Term, lli: Index, llt: Term, pre: bool, out: &mut Output) {
+    fn handle_request_vote(
+        &mut self,
+        from: NodeId,
+        mterm: Term,
+        lli: Index,
+        llt: Term,
+        pre: bool,
+        out: &mut Output,
+    ) {
         let up_to_date = self.cfg.bugs.skip_log_check
             || llt > self.last_term()
             || (llt == self.last_term() && lli >= self.last_index());
         if pre {
             // A pre-vote changes nothing locally; it only asks "would you
             // vote for me if I started an election?" (thesis §9.6).
-            let grant = up_to_date && (mterm > self.term || (self.voted_for.is_none() && self.leader.is_none()));
+            let grant = up_to_date
+                && (mterm > self.term || (self.voted_for.is_none() && self.leader.is_none()));
             let term = if grant { mterm } else { self.term };
-            self.send(from, Message::RequestVoteResp { term, granted: grant, pre_vote: true }, out);
+            self.send(
+                from,
+                Message::RequestVoteResp {
+                    term,
+                    granted: grant,
+                    pre_vote: true,
+                },
+                out,
+            );
             return;
         }
         // Here mterm == self.term (higher terms were adopted in step()).
@@ -703,10 +989,28 @@ impl Node {
             self.persist_hard_state(out);
             self.reset_election_timer();
         }
-        self.send(from, Message::RequestVoteResp { term: self.term, granted: grant, pre_vote: false }, out);
+        self.send(
+            from,
+            Message::RequestVoteResp {
+                term: self.term,
+                granted: grant,
+                pre_vote: false,
+            },
+            out,
+        );
     }
 
-    fn handle_vote_resp(&mut self, from: NodeId, mterm: Term, granted: bool, pre: bool, out: &mut Output) {
+    fn handle_vote_resp(
+        &mut self,
+        from: NodeId,
+        mterm: Term,
+        granted: bool,
+        pre: bool,
+        out: &mut Output,
+    ) {
+        if !self.voters.contains(&from) {
+            return;
+        }
         if pre {
             if self.role != Role::PreCandidate {
                 return;
@@ -779,11 +1083,25 @@ impl Node {
         self.progress = self
             .peers
             .iter()
-            .map(|&p| (p, Progress { next, probing: true, ..Default::default() }))
+            .map(|&p| {
+                (
+                    p,
+                    Progress {
+                        next,
+                        probing: true,
+                        ..Default::default()
+                    },
+                )
+            })
             .collect();
         // Commit a no-op of our own term: entries from earlier terms can only
         // be committed indirectly, through an entry of the current term (§5.4.2).
-        let e = Entry { term: self.term, index: next, data: Vec::new() };
+        let e = Entry {
+            term: self.term,
+            index: next,
+            data: Vec::new(),
+            conf: None,
+        };
         self.log.push(e.clone());
         out.persist.push(Persist::Append(vec![e]));
         self.maybe_commit(out);
@@ -793,11 +1111,17 @@ impl Node {
     // ----- replication (§5.3) --------------------------------------------
 
     fn send(&mut self, to: NodeId, msg: Message, out: &mut Output) {
-        out.messages.push(Envelope { from: self.id, to, msg });
+        out.messages.push(Envelope {
+            from: self.id,
+            to,
+            msg,
+        });
     }
 
     fn send_snapshot(&mut self, peer: NodeId, out: &mut Output) {
-        let p = self.progress.get_mut(&peer).unwrap();
+        let Some(p) = self.progress.get_mut(&peer) else {
+            return;
+        };
         if p.snapshot_inflight {
             return;
         }
@@ -815,10 +1139,14 @@ impl Node {
     fn send_entries(&mut self, peer: NodeId, out: &mut Output) {
         loop {
             let last = self.last_index();
-            let p = &self.progress[&peer];
+            // We may have stepped down while handling this very response.
+            let Some(p) = self.progress.get(&peer) else {
+                return;
+            };
             // Pipeline window in entries; acks are cumulative (match_index),
             // so a lost ack is repaired by any later one.
-            let window = (self.cfg.max_inflight.max(1) * self.cfg.max_entries_per_msg.max(1)) as Index;
+            let window =
+                (self.cfg.max_inflight.max(1) * self.cfg.max_entries_per_msg.max(1)) as Index;
             if p.snapshot_inflight || p.next > last || (p.probing && p.probe_sent) {
                 return;
             }
@@ -857,7 +1185,9 @@ impl Node {
     /// Empty AppendEntries anchored at the follower's known match point, so
     /// it never disturbs entries in flight.
     fn send_heartbeat(&mut self, peer: NodeId, out: &mut Output) {
-        let p = &self.progress[&peer];
+        let Some(p) = self.progress.get(&peer) else {
+            return;
+        };
         let mut prev = p.matched;
         if prev < self.snap.index {
             if p.next <= self.snap.index {
@@ -887,7 +1217,8 @@ impl Node {
             // Messages or acks may have been lost: if nothing moved for two
             // rounds, rewind and resend from the last known match.
             p.probe_sent = false;
-            if (p.next > p.matched + 1 || p.snapshot_inflight) && !p.progressed && p.matched < last {
+            if (p.next > p.matched + 1 || p.snapshot_inflight) && !p.progressed && p.matched < last
+            {
                 p.stalled_rounds += 1;
                 if p.stalled_rounds >= 2 {
                     p.next = p.matched + 1;
@@ -926,7 +1257,12 @@ impl Node {
         self.election_elapsed = 0;
 
         let reject_index = prev;
-        let reply = |s: &mut Node, success: bool, match_index: Index, ci: Index, ct: Option<Term>, out: &mut Output| {
+        let reply = |s: &mut Node,
+                     success: bool,
+                     match_index: Index,
+                     ci: Index,
+                     ct: Option<Term>,
+                     out: &mut Output| {
             let msg = Message::AppendEntriesResp {
                 term: s.term,
                 success,
@@ -997,9 +1333,16 @@ impl Node {
                 }
             }
         }
+        // The configuration changes if we appended a config entry or cut
+        // off the one in force.
+        let conf_changed =
+            to_append.iter().any(|e| e.conf.is_some()) || self.conf_index > self.last_index();
         if !to_append.is_empty() {
             self.log.extend(to_append.iter().cloned());
             out.persist.push(Persist::Append(to_append));
+        }
+        if conf_changed {
+            self.refresh_conf();
         }
 
         // Rule 5: advance commit, but only over entries this message vouched for.
@@ -1023,7 +1366,7 @@ impl Node {
         read_seq: u64,
         out: &mut Output,
     ) {
-        if self.role != Role::Leader {
+        if self.role != Role::Leader || !self.progress.contains_key(&from) {
             return;
         }
         self.ack_read(from, read_seq, out);
@@ -1072,7 +1415,14 @@ impl Node {
         self.send_entries(from, out);
     }
 
-    fn handle_install_snapshot(&mut self, from: NodeId, meta: SnapshotMeta, data: Vec<u8>, read_seq: u64, out: &mut Output) {
+    fn handle_install_snapshot(
+        &mut self,
+        from: NodeId,
+        meta: SnapshotMeta,
+        data: Vec<u8>,
+        read_seq: u64,
+        out: &mut Output,
+    ) {
         if self.role != Role::Follower {
             let t = self.term;
             self.become_follower(t, Some(from), out);
@@ -1082,7 +1432,15 @@ impl Node {
         self.election_elapsed = 0;
         if meta.index <= self.commit {
             let m = self.commit;
-            self.send(from, Message::InstallSnapshotResp { term: self.term, match_index: m, read_seq }, out);
+            self.send(
+                from,
+                Message::InstallSnapshotResp {
+                    term: self.term,
+                    match_index: m,
+                    read_seq,
+                },
+                out,
+            );
             return;
         }
         let keep_suffix = self.term_at(meta.index) == Some(meta.term);
@@ -1094,18 +1452,42 @@ impl Node {
         }
         self.snap = meta;
         self.snap_data = data.clone();
-        out.persist.push(Persist::Snapshot { meta, data: data.clone() });
+        let (voters, app) = unwrap_snapshot(&data);
+        if !voters.is_empty() {
+            self.snap_voters = voters;
+        }
+        out.persist.push(Persist::Snapshot {
+            meta,
+            data: data.clone(),
+        });
         if !keep_suffix {
-            out.persist.push(Persist::Truncate { from: meta.index + 1 });
+            out.persist.push(Persist::Truncate {
+                from: meta.index + 1,
+            });
         }
         self.commit = meta.index;
         self.applied = meta.index;
-        out.apply.push(Apply::Snapshot { meta, data });
-        self.send(from, Message::InstallSnapshotResp { term: self.term, match_index: meta.index, read_seq }, out);
+        out.apply.push(Apply::Snapshot { meta, data: app });
+        self.refresh_conf();
+        self.send(
+            from,
+            Message::InstallSnapshotResp {
+                term: self.term,
+                match_index: meta.index,
+                read_seq,
+            },
+            out,
+        );
     }
 
-    fn handle_snapshot_resp(&mut self, from: NodeId, match_index: Index, read_seq: u64, out: &mut Output) {
-        if self.role != Role::Leader {
+    fn handle_snapshot_resp(
+        &mut self,
+        from: NodeId,
+        match_index: Index,
+        read_seq: u64,
+        out: &mut Output,
+    ) {
+        if self.role != Role::Leader || !self.progress.contains_key(&from) {
             return;
         }
         self.ack_read(from, read_seq, out);
@@ -1129,10 +1511,13 @@ impl Node {
             return;
         }
         let mut matches: Vec<Index> = self.progress.values().map(|p| p.matched).collect();
-        matches.push(self.last_index());
+        if self.is_voter() {
+            matches.push(self.last_index());
+        }
         matches.sort_unstable_by(|a, b| b.cmp(a));
         let n = matches[self.quorum() - 1];
-        if n > self.commit && (self.cfg.bugs.commit_old_term || self.term_at(n) == Some(self.term)) {
+        if n > self.commit && (self.cfg.bugs.commit_old_term || self.term_at(n) == Some(self.term))
+        {
             let first_in_term = self.term_at(self.commit) != Some(self.term);
             self.commit = n;
             self.emit_applies(out);
@@ -1141,13 +1526,21 @@ impl Node {
                     self.start_read(ctx, out);
                 }
             }
+            // A leader that removed itself steps down once the change commits.
+            if !self.is_voter() && self.commit >= self.conf_index {
+                let t = self.term;
+                self.become_follower(t, None, out);
+            }
         }
     }
 
     fn emit_applies(&mut self, out: &mut Output) {
         while self.applied < self.commit {
             self.applied += 1;
-            let e = self.entry_at(self.applied).expect("committed entry present").clone();
+            let e = self
+                .entry_at(self.applied)
+                .expect("committed entry present")
+                .clone();
             out.apply.push(Apply::Entry(e));
         }
     }
@@ -1156,12 +1549,19 @@ impl Node {
 
     fn start_read(&mut self, ctx: u64, out: &mut Output) {
         if self.peers.is_empty() || self.cfg.bugs.read_without_quorum {
-            out.reads.push(ReadState { ctx, index: self.commit });
+            out.reads.push(ReadState {
+                ctx,
+                index: self.commit,
+            });
             return;
         }
         self.read_seq += 1;
         self.read_seq_tick.insert(self.read_seq, self.ticks);
-        self.pending_reads.push_back(PendingRead { ctx, index: self.commit, seq: self.read_seq });
+        self.pending_reads.push_back(PendingRead {
+            ctx,
+            index: self.commit,
+            seq: self.read_seq,
+        });
         for p in self.peers.clone() {
             self.send_heartbeat(p, out);
         }
@@ -1176,7 +1576,9 @@ impl Node {
         p.ack_seq = seq;
         // The highest round acknowledged by a quorum (we count ourselves).
         let mut acks: Vec<u64> = self.progress.values().map(|p| p.ack_seq).collect();
-        acks.push(self.read_seq);
+        if self.is_voter() {
+            acks.push(self.read_seq);
+        }
         acks.sort_unstable_by(|a, b| b.cmp(a));
         let confirmed = acks[self.quorum() - 1];
         while let Some(r) = self.pending_reads.front() {
@@ -1184,13 +1586,20 @@ impl Node {
                 break;
             }
             let r = self.pending_reads.pop_front().unwrap();
-            out.reads.push(ReadState { ctx: r.ctx, index: r.index });
+            out.reads.push(ReadState {
+                ctx: r.ctx,
+                index: r.index,
+            });
         }
         // Lease: a quorum heard from us at the tick round `confirmed` was
         // sent, so none of them will vote for a new leader before
         // sent_tick + election_ticks_min on their own clocks.
         if let Some(&sent) = self.read_seq_tick.get(&confirmed) {
-            let len = if self.cfg.bugs.long_lease { self.cfg.election_ticks_max * 4 } else { self.cfg.lease_ticks };
+            let len = if self.cfg.bugs.long_lease {
+                self.cfg.election_ticks_max * 4
+            } else {
+                self.cfg.lease_ticks
+            };
             self.lease_until = self.lease_until.max(sent + len);
         }
         let keep = self.read_seq_tick.split_off(&confirmed);

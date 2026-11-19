@@ -2,14 +2,14 @@
 //! (so a retried write applies once), reports "unknown" when it gives up.
 
 use crate::kv::{Command, Op, OpResult};
-use crate::net::{read_frame, write_frame, ClientFrame, NodeStatus, ServerFrame};
+use crate::net::{ClientFrame, NodeStatus, ServerFrame, read_frame, write_frame};
 use crate::raft::NodeId;
 use crate::server::Response;
 use std::io;
 use std::time::{Duration, Instant};
 use tokio::io::BufReader;
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::time::timeout;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,18 +61,28 @@ impl Client {
             let s = TcpStream::connect(&self.addrs[i]).await?;
             s.set_nodelay(true)?;
             let (r, w) = s.into_split();
-            self.conns[i] = Some(Conn { r: BufReader::new(r), w });
+            self.conns[i] = Some(Conn {
+                r: BufReader::new(r),
+                w,
+            });
         }
         Ok(self.conns[i].as_mut().unwrap())
     }
 
-    async fn roundtrip(&mut self, i: usize, frame: ClientFrame, id: u64) -> io::Result<ServerFrame> {
+    async fn roundtrip(
+        &mut self,
+        i: usize,
+        frame: ClientFrame,
+        id: u64,
+    ) -> io::Result<ServerFrame> {
         let c = self.conn(i).await?;
         write_frame(&mut c.w, &frame).await?;
         loop {
             let f: ServerFrame = read_frame(&mut c.r).await?;
             let fid = match &f {
-                ServerFrame::Response { id, .. } | ServerFrame::Status { id, .. } => *id,
+                ServerFrame::Response { id, .. }
+                | ServerFrame::Status { id, .. }
+                | ServerFrame::Admin { id, .. } => *id,
             };
             if fid == id {
                 return Ok(f);
@@ -87,7 +97,11 @@ impl Client {
     /// Run one operation to completion (or give up with Unknown).
     pub async fn call(&mut self, op: Op) -> Result<OpResult, ClientError> {
         self.seq += 1;
-        let cmd = Command { client: self.id, seq: self.seq, op };
+        let cmd = Command {
+            client: self.id,
+            seq: self.seq,
+            op,
+        };
         let deadline = Instant::now() + self.op_timeout;
         let mut first = true;
         loop {
@@ -101,11 +115,18 @@ impl Client {
             let i = self.leader;
             self.next_req += 1;
             let rid = self.next_req;
-            let frame = ClientFrame::Request { id: rid, cmd: cmd.clone() };
+            let frame = ClientFrame::Request {
+                id: rid,
+                cmd: cmd.clone(),
+            };
             match timeout(self.attempt_timeout, self.roundtrip(i, frame, rid)).await {
                 Ok(Ok(ServerFrame::Response { resp, .. })) => match resp {
                     Response::Done(r) => return Ok(r),
-                    Response::NotLeader(Some(h)) if (h as usize) >= 1 && (h as usize - 1) != i && (h as usize) <= self.addrs.len() => {
+                    Response::NotLeader(Some(h))
+                        if (h as usize) >= 1
+                            && (h as usize - 1) != i
+                            && (h as usize) <= self.addrs.len() =>
+                    {
                         self.leader = h as usize - 1;
                     }
                     Response::NotLeader(_) => {
@@ -129,7 +150,12 @@ impl Client {
         let i = node as usize - 1;
         self.next_req += 1;
         let rid = self.next_req;
-        match timeout(Duration::from_millis(500), self.roundtrip(i, ClientFrame::Status { id: rid }, rid)).await {
+        match timeout(
+            Duration::from_millis(500),
+            self.roundtrip(i, ClientFrame::Status { id: rid }, rid),
+        )
+        .await
+        {
             Ok(Ok(ServerFrame::Status { status, .. })) => Ok(status),
             Ok(Ok(_)) => Err(io::Error::other("unexpected frame")),
             Ok(Err(e)) => {
@@ -149,6 +175,34 @@ impl Client {
         let rid = self.next_req;
         let c = self.conn(i).await?;
         write_frame(&mut c.w, &ClientFrame::TransferLeadership { id: rid, to }).await
+    }
+
+    /// Propose a membership change on `node` (should be the leader).
+    pub async fn conf_change(
+        &mut self,
+        node: NodeId,
+        change: crate::raft::ConfChange,
+    ) -> io::Result<Result<u64, String>> {
+        let i = node as usize - 1;
+        self.next_req += 1;
+        let rid = self.next_req;
+        match timeout(
+            Duration::from_millis(1000),
+            self.roundtrip(i, ClientFrame::ConfChange { id: rid, change }, rid),
+        )
+        .await
+        {
+            Ok(Ok(ServerFrame::Admin { result, .. })) => Ok(result),
+            Ok(Ok(_)) => Err(io::Error::other("unexpected frame")),
+            Ok(Err(e)) => {
+                self.conns[i] = None;
+                Err(e)
+            }
+            Err(_) => {
+                self.conns[i] = None;
+                Err(io::Error::new(io::ErrorKind::TimedOut, "timeout"))
+            }
+        }
     }
 
     /// Ask every node for its status; return the id of the node that says it
