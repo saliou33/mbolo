@@ -13,6 +13,9 @@ for d in 0.3 0.5; do
     $L $S --seeds 0..2000 --threads 4 --read-mode $m --drift $d --json bench/results/sim-$m-drift-$d.json | grep -E "^seeds"
   done
 done
+$L $S --seeds 0..3000 --threads 4 --membership --json bench/results/sim-membership.json | grep -E "^seeds"
+$L $S --seeds 0..1000 --threads 4 --membership --read-mode lease --drift 0.3 --json bench/results/sim-membership-lease-drift-0.3.json | grep -E "^seeds"
+$L $S --seeds 0..5000 --threads 4 --membership --bug unsafe-conf-change --stop-on-failure --json bench/results/mutation-unsafe-conf-change.json | grep -E "^FAIL|^seeds"
 for b in truncate-on-append skip-log-check read-without-quorum fsync-lies; do
   $L $S --seeds 0..2000 --threads 4 --bug $b --json bench/results/mutation-$b.json | grep -E "^seeds"
 done

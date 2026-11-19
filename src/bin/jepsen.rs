@@ -8,6 +8,7 @@ use mbooloo::check::{self, HistOp, Verdict};
 use mbooloo::client::Client;
 use mbooloo::harness::{Cluster, ClusterSpec};
 use mbooloo::kv::{Op, OpResult};
+use mbooloo::raft::ConfChange;
 use mbooloo::rng::Rng;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +33,8 @@ struct RunReport {
     leader_kills: u64,
     partitions: u64,
     one_way_cuts: u64,
+    conf_changes: u64,
+    membership: bool,
     ops_after_heal: usize,
     verdict: String,
     keys_checked: usize,
@@ -49,6 +52,7 @@ struct Args {
     out: Option<String>,
     base: u16,
     seed: u64,
+    membership: bool,
 }
 
 fn parse() -> Args {
@@ -62,11 +66,17 @@ fn parse() -> Args {
         out: None,
         base: 21000,
         seed: 1,
+        membership: false,
     };
     let v: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < v.len() {
         let val = v.get(i + 1).cloned().unwrap_or_default();
+        if v[i] == "--membership" {
+            a.membership = true;
+            i += 1;
+            continue;
+        }
         match v[i].as_str() {
             "--nodes" => a.nodes = val.parse().unwrap(),
             "--runs" => a.runs = val.parse().unwrap(),
@@ -79,7 +89,7 @@ fn parse() -> Args {
             "--seed" => a.seed = val.parse().unwrap(),
             _ => {
                 eprintln!(
-                    "usage: mbooloo-jepsen [--nodes N] [--runs R] [--duration-s S] [--clients C] [--keys K] [--read-mode M] [--seed X] [--out PATH]"
+                    "usage: mbooloo-jepsen [--nodes N] [--runs R] [--duration-s S] [--clients C] [--keys K] [--read-mode M] [--seed X] [--membership] [--out PATH]"
                 );
                 std::process::exit(2)
             }
@@ -98,12 +108,13 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
         base: a.base,
         dir: dir.clone(),
         proxy: true,
-        node_args: vec![
-            "--read-mode".into(),
-            a.read_mode.clone(),
-            "--snapshot-every".into(),
-            "2000".into(),
-        ],
+        node_args: {
+            let mut v = vec!["--read-mode".to_string(), a.read_mode.clone(), "--snapshot-every".into(), "2000".into()];
+            if a.membership {
+                v.extend(["--voters".to_string(), "1,2,3".to_string()]);
+            }
+            v
+        },
     })
     .await;
     cluster
@@ -180,6 +191,7 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
         nodes: a.nodes,
         read_mode: a.read_mode.clone(),
         duration_s: a.duration,
+        membership: a.membership,
         ..Default::default()
     };
     let fault_until = Duration::from_secs(a.duration.saturating_sub(8));
@@ -187,7 +199,7 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
     let mut mc = Client::new(addrs.clone(), u64::MAX - 1);
     tokio::time::sleep(Duration::from_secs(2)).await;
     while t0.elapsed() < fault_until {
-        let choice = rng.range(0, 4);
+        let choice = rng.range(0, if a.membership { 6 } else { 4 });
         let leader = mc.find_leader().await;
         match choice {
             0 | 1 => {
@@ -225,6 +237,22 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
                 }
                 proxy.partition(a.nodes, &side);
                 rep.partitions += 1;
+            }
+            5 | 6 => {
+                // Membership change: add a non-voter or remove a voter (>= 3 stay).
+                if let Some(l) = leader {
+                    if let Ok(st) = mc.status(l).await {
+                        let outside: Vec<u64> = (1..=a.nodes).filter(|i| !st.voters.contains(i)).collect();
+                        let change = if (choice == 5 || st.voters.len() <= 3) && !outside.is_empty() {
+                            ConfChange::AddVoter(*rng.pick(&outside))
+                        } else {
+                            ConfChange::RemoveVoter(*rng.pick(&st.voters))
+                        };
+                        if let Ok(Ok(_)) = mc.conf_change(l, change).await {
+                            rep.conf_changes += 1;
+                        }
+                    }
+                }
             }
             _ => {
                 // One-way: the leader's outbound (or inbound) traffic is cut.
@@ -292,7 +320,7 @@ async fn main() {
     for run in 0..a.runs {
         let r = run_once(&a, run).await;
         println!(
-            "run {run}: {} nodes, {}: {} ops ({} ok, {} unknown), {} kills ({} of the leader), {} partitions, {} one-way cuts, {} ops ok after heal -> {} (checked in {} ms)",
+            "run {run}: {} nodes, {}: {} ops ({} ok, {} unknown), {} kills ({} of the leader), {} partitions, {} one-way cuts, {} conf changes, {} ops ok after heal -> {} (checked in {} ms)",
             r.nodes,
             r.read_mode,
             r.ops,
@@ -302,6 +330,7 @@ async fn main() {
             r.leader_kills,
             r.partitions,
             r.one_way_cuts,
+            r.conf_changes,
             r.ops_after_heal,
             r.verdict,
             r.check_ms

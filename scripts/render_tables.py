@@ -38,6 +38,8 @@ def sim():
         ("sim-lease-drift-0.3.json", "lease, clock drift +-30%"),
         ("sim-readindex-drift-0.5.json", "ReadIndex, clock drift +-50%"),
         ("sim-lease-drift-0.5.json", "lease, clock drift +-50%"),
+        ("sim-membership.json", "membership changes (5 slots, voters added/removed)"),
+        ("sim-membership-lease-drift-0.3.json", "membership + lease + drift +-30%"),
     ]:
         d = load(f)
         if not d:
@@ -57,6 +59,7 @@ CAUGHT = {
     "forget-vote": "persist the term but not the vote",
     "commit-old-term": "commit earlier-term entries by counting replicas (figure 8)",
     "long-lease": "leader lease 8x the election timeout",
+    "unsafe-conf-change": "allow overlapping config changes, and before the leader commits in its term",
 }
 
 
@@ -67,7 +70,7 @@ def mutations():
         if not d:
             continue
         ff = d["first_failure"]
-        first = f"seed {ff[0]}: {ff[1].split(': ', 1)[1].split(':')[0]}" if ff else "not caught"
+        first = f"seed {ff[0]}: {ff[1].split(': ', 1)[1].split(':')[0].split(' on keys')[0]}" if ff else "not caught"
         rows.append([f"`{b}`", what, fmt(d["runs"]), len(d["failed_seeds"]), first])
     return table(["mutation", "what it breaks", "seeds run", "seeds failing", "first failure (invariant)"], rows)
 
@@ -77,10 +80,10 @@ def jepsen():
     for f in sorted(glob.glob(os.path.join(R, "jepsen-*.json"))):
         for r in json.load(open(f)):
             rows.append([r["nodes"], r["read_mode"], r["run"], r["duration_s"], fmt(r["ops"]), fmt(r["unknown"]),
-                         r["kills"], r["leader_kills"], r["partitions"], r["one_way_cuts"], fmt(r["ops_after_heal"]),
-                         r["verdict"], r["check_ms"]])
+                         r["kills"], r["leader_kills"], r["partitions"], r["one_way_cuts"], r.get("conf_changes", 0),
+                         fmt(r["ops_after_heal"]), r["verdict"], r["check_ms"]])
     return table(["nodes", "reads", "run", "seconds", "ops", "unknown outcome", "kill -9", "of leader",
-                  "partitions", "one-way cuts", "ops ok after heal", "verdict", "check ms"], rows)
+                  "partitions", "one-way cuts", "membership changes", "ops ok after heal", "verdict", "check ms"], rows)
 
 
 def med(rs, k):
