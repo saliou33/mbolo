@@ -750,12 +750,21 @@ impl Node {
             self.progress.clear();
             self.lease_until = 0;
         }
+        // Restart the election clock only when leaving leadership (it was not
+        // running) or on hearing from a leader. Adopting a higher term from a
+        // rejected vote request must NOT reset it (figure 2: only AppendEntries
+        // from the current leader or granting a vote do), or a node with a
+        // stale log and a fast clock can keep everyone else from ever timing
+        // out, and the cluster never elects a leader.
+        let was_leader = self.role == Role::Leader;
         self.role = Role::Follower;
         self.leader = leader;
         if leader.is_some() {
             self.last_leader_contact = Some(self.ticks);
         }
-        self.reset_election_timer();
+        if was_leader || leader.is_some() {
+            self.reset_election_timer();
+        }
     }
 
     fn become_leader(&mut self, out: &mut Output) {

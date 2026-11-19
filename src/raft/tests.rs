@@ -499,3 +499,17 @@ fn leadership_transfer() {
     assert!(nodes[2].is_leader());
     assert!(!nodes[0].is_leader());
 }
+
+#[test]
+fn higher_term_vote_request_does_not_reset_election_timer() {
+    // Found by the simulator under clock drift: a stale node with a fast
+    // clock kept resetting everyone's timer and no leader was ever elected.
+    let mut n = with_log(1, 3, 1, &[1, 1, 1]);
+    ticks(&mut n, 9);
+    let mut out = Output::default();
+    n.step(2, Message::RequestVote { term: 5, last_log_index: 1, last_log_term: 1, pre_vote: false, transfer: false }, &mut out);
+    assert!(matches!(msgs_to(&out, 2)[0], Message::RequestVoteResp { granted: false, .. }));
+    assert_eq!(n.term(), 5);
+    ticks(&mut n, 1);
+    assert_eq!(n.role(), Role::Candidate, "rejecting a stale candidate must not delay our own election");
+}

@@ -182,6 +182,7 @@ struct SimNode {
     incarnation: u64,
     was_leader_term: Option<Term>,
     commit_seen: Index,
+    last_role: Option<(Role, Term, Option<NodeId>)>,
 }
 
 struct Cur {
@@ -257,6 +258,7 @@ impl Sim {
                     incarnation: 0,
                     was_leader_term: None,
                     commit_seen: 0,
+                    last_role: None,
                 },
             );
         }
@@ -558,7 +560,15 @@ impl Sim {
                 }
             }
         }
+        if self.cfg.trace {
+            let key = (node.role(), node.term(), node.leader());
+            if self.nodes[&id].last_role != Some(key) {
+                self.trace(|| format!("node {id} -> {:?} term {} leader {:?} last {}", key.0, key.1, key.2, node.last_index()));
+            }
+        }
+        let key = (node.role(), node.term(), node.leader());
         let nm = self.nodes.get_mut(&id).unwrap();
+        nm.last_role = Some(key);
         nm.commit_seen = commit;
         nm.was_leader_term = role_term;
         for f in failures {
