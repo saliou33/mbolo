@@ -105,7 +105,8 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
     let dir = std::env::temp_dir().join(format!("mbooloo-jepsen-{}-{run}", std::process::id()));
     let mut cluster = Cluster::start(ClusterSpec {
         nodes: a.nodes,
-        base: a.base,
+        // Each run gets its own ports: proxy listeners of earlier runs live on.
+        base: a.base + run as u16 * 300,
         dir: dir.clone(),
         proxy: true,
         node_args: {
