@@ -323,6 +323,13 @@ async fn run_once(a: &Args, run: u64) -> RunReport {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() {
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|a| a == "--version" || a == "-V")
+    {
+        println!("mbolo-jepsen {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let a = parse();
     let mut reports = Vec::new();
     for run in 0..a.runs {

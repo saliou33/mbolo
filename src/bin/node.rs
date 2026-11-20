@@ -215,6 +215,13 @@ async fn client_listener(l: TcpListener, tx: UnboundedSender<Event>) {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|a| a == "--version" || a == "-V")
+    {
+        println!("mbolo-node {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let a = parse_args();
     let (mut wal, rec) = Wal::open(&a.data).expect("open data dir");
     wal.no_sync = a.no_fsync;

@@ -216,6 +216,13 @@ async fn failover(v: &[String]) {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() {
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|a| a == "--version" || a == "-V")
+    {
+        println!("mbolo-bench {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let v: Vec<String> = std::env::args().skip(1).collect();
     match v.first().map(|s| s.as_str()) {
         Some("throughput") => throughput(&v).await,

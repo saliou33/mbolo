@@ -55,6 +55,13 @@ fn configure(o: &Opts, seed: u64) -> SimConfig {
 }
 
 fn main() {
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|a| a == "--version" || a == "-V")
+    {
+        println!("mbolo-sim {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let mut o = Opts {
         seeds: (0, 100),
         threads: 4,
@@ -179,6 +186,10 @@ fn main() {
         sum(|r| r.stats.ops_ok),
         sum(|r| r.stats.ops_indeterminate),
     );
+    if let [r] = results.as_slice() {
+        // Same value the web visualizer shows after replaying this seed.
+        println!("fingerprint: {:016x}", r.fingerprint);
+    }
     if let Some(p) = &o.json {
         let j = serde_json::json!({
             "seeds": [o.seeds.0, o.seeds.1],

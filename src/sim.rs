@@ -56,6 +56,13 @@ pub struct SimConfig {
     /// Disk bug: on crash, also lose the last batch that was reported synced.
     pub fsync_lies: bool,
     pub trace: bool,
+    /// Random faults (crashes, partitions, transfers, membership). Off for
+    /// the interactive visualizer, where the visitor injects faults.
+    pub nemesis: bool,
+    /// Record messages, faults and client results for the visualizer
+    /// ([`Sim::take_records`]). Recording never touches the PRNG, so a
+    /// recorded run is the same run as an unrecorded one.
+    pub record: bool,
 }
 
 impl SimConfig {
@@ -85,6 +92,8 @@ impl SimConfig {
             bugs: Bugs::default(),
             fsync_lies: false,
             trace: false,
+            nemesis: true,
+            record: false,
         }
     }
 }
@@ -113,6 +122,96 @@ pub struct SimResult {
     pub stats: SimStats,
     /// Hash of the event trace, to verify determinism.
     pub fingerprint: u64,
+}
+
+/// What the visualizer sees (only when [`SimConfig::record`] is set).
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "t")]
+pub enum Rec {
+    /// A message between nodes: sent at `sent`, arrives at `at` (both in
+    /// microseconds). `drop`: lost by the network on the way.
+    #[serde(rename = "m")]
+    Msg {
+        from: NodeId,
+        to: NodeId,
+        kind: &'static str,
+        n: usize,
+        sent: u64,
+        at: u64,
+        drop: bool,
+    },
+    /// A message reached a cut link or a crashed node and was discarded.
+    #[serde(rename = "l")]
+    Lost { from: NodeId, to: NodeId, at: u64 },
+    #[serde(rename = "f")]
+    Fault { at: u64, what: String },
+    /// A client operation completed.
+    #[serde(rename = "o")]
+    Op {
+        at: u64,
+        node: NodeId,
+        op: String,
+        res: String,
+    },
+}
+
+/// One node as the visualizer draws it.
+#[derive(Clone, Debug, Serialize)]
+pub struct NodeView {
+    pub id: NodeId,
+    pub up: bool,
+    pub role: &'static str,
+    pub term: Term,
+    pub leader: Option<NodeId>,
+    pub voted_for: Option<NodeId>,
+    pub commit: Index,
+    pub applied: Index,
+    pub last: Index,
+    pub snapshot: Index,
+    pub voters: Vec<NodeId>,
+    /// The last few log entries: (index, term, label).
+    pub log: Vec<(Index, Term, String)>,
+    pub keys: Vec<(String, String)>,
+}
+
+fn msg_kind(m: &crate::raft::Message) -> (&'static str, usize) {
+    use crate::raft::Message as M;
+    match m {
+        M::RequestVote { pre_vote: true, .. } => ("prevote", 0),
+        M::RequestVote { .. } => ("vote", 0),
+        M::RequestVoteResp { granted: true, .. } => ("vote-yes", 0),
+        M::RequestVoteResp { .. } => ("vote-no", 0),
+        M::AppendEntries { entries, .. } if entries.is_empty() => ("heartbeat", 0),
+        M::AppendEntries { entries, .. } => ("append", entries.len()),
+        M::AppendEntriesResp { success: true, .. } => ("ack", 0),
+        M::AppendEntriesResp { .. } => ("nack", 0),
+        M::InstallSnapshot { .. } => ("snapshot", 0),
+        M::InstallSnapshotResp { .. } => ("ack", 0),
+        M::TimeoutNow { .. } => ("timeout-now", 0),
+    }
+}
+
+fn op_label(op: &Op) -> String {
+    match op {
+        Op::Get { key } => format!("get {key}"),
+        Op::Put { key, value } => format!("put {key}={value}"),
+        Op::Cas { key, from, to } => {
+            format!("cas {key} {}->{to}", from.as_deref().unwrap_or("nil"))
+        }
+    }
+}
+
+fn entry_label(e: &Entry) -> String {
+    if let Some(v) = &e.conf {
+        return format!("voters {v:?}");
+    }
+    if e.data.is_empty() {
+        return "no-op".into();
+    }
+    match bincode::deserialize::<Command>(&e.data) {
+        Ok(c) => op_label(&c.op),
+        Err(_) => "?".into(),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -245,6 +344,7 @@ pub struct Sim {
     entries: HashMap<(Index, Term), (u32, Term)>,
     committed: BTreeMap<Index, Term>,
     failure: Option<String>,
+    recs: Vec<Rec>,
 }
 
 fn raft_config(cfg: &SimConfig, r: &mut Rng) -> Config {
@@ -323,6 +423,7 @@ impl Sim {
             entries: HashMap::new(),
             committed: BTreeMap::new(),
             failure: None,
+            recs: Vec::new(),
             rc,
             cfg,
         };
@@ -366,20 +467,36 @@ impl Sim {
     }
 
     pub fn run(mut self) -> SimResult {
-        while let Some((&(t, s), _)) = self.queue.iter().next() {
-            if t > self.cfg.duration || self.failure.is_some() {
-                break;
-            }
-            if self.stats.events > 5_000_000 {
-                self.fail("event budget exceeded (message storm or livelock)".into());
-                break;
-            }
-            let ev = self.queue.remove(&(t, s)).unwrap();
-            self.now = t;
-            self.stats.events += 1;
-            self.mix(t);
-            self.event(ev);
+        while self.step_one(self.cfg.duration) {}
+        self.finish()
+    }
+
+    /// Process the next event if it is due at or before `until` (and the
+    /// run has neither ended nor failed). Returns false when nothing ran.
+    fn step_one(&mut self, until: u64) -> bool {
+        let Some((&(t, s), _)) = self.queue.iter().next() else {
+            return false;
+        };
+        if t > self.cfg.duration || self.failure.is_some() {
+            return false;
         }
+        if self.stats.events > 5_000_000 {
+            self.fail("event budget exceeded (message storm or livelock)".into());
+            return false;
+        }
+        if t > until {
+            return false;
+        }
+        let ev = self.queue.remove(&(t, s)).unwrap();
+        self.now = t;
+        self.stats.events += 1;
+        self.mix(t);
+        self.event(ev);
+        true
+    }
+
+    /// Run the end-of-run checks and return the result.
+    pub fn finish(mut self) -> SimResult {
         if self.failure.is_none() {
             self.final_checks();
         }
@@ -412,10 +529,12 @@ impl Sim {
             Ev::Net(env) => {
                 if self.blocked.contains(&(env.from, env.to)) {
                     self.stats.dropped += 1;
+                    self.record_lost(env.from, env.to);
                     return;
                 }
                 self.mix(env.from * 31 + env.to);
                 let Some(srv) = self.nodes.get_mut(&env.to).unwrap().server.as_mut() else {
+                    self.record_lost(env.from, env.to);
                     return;
                 };
                 let mut out = ServerOutput::default();
@@ -454,6 +573,7 @@ impl Sim {
             Ev::Heal => {
                 self.blocked.clear();
                 self.trace(|| "heal".into());
+                self.note(|| "network healed".into());
             }
             Ev::EndFaults => {
                 self.faults_on = false;
@@ -512,6 +632,7 @@ impl Sim {
                         raft.persist.len()
                     )
                 });
+                self.note(|| format!("node {id}: disk write torn by the crash"));
                 self.crash(id);
                 return;
             }
@@ -523,6 +644,19 @@ impl Sim {
             self.stats.messages += 1;
             if self.rng.chance(self.cfg.drop) {
                 self.stats.dropped += 1;
+                if self.cfg.record {
+                    let (kind, n) = msg_kind(&env.msg);
+                    let at = self.now + self.cfg.latency.1 / 2;
+                    self.recs.push(Rec::Msg {
+                        from: env.from,
+                        to: env.to,
+                        kind,
+                        n,
+                        sent: self.now,
+                        at,
+                        drop: true,
+                    });
+                }
                 continue;
             }
             let copies = if self.rng.chance(self.cfg.dup) { 2 } else { 1 };
@@ -532,6 +666,18 @@ impl Sim {
                 } else {
                     self.rng.range(self.cfg.latency.0, self.cfg.latency.1)
                 };
+                if self.cfg.record {
+                    let (kind, n) = msg_kind(&env.msg);
+                    self.recs.push(Rec::Msg {
+                        from: env.from,
+                        to: env.to,
+                        kind,
+                        n,
+                        sent: self.now,
+                        at: self.now + lat,
+                        drop: false,
+                    });
+                }
                 self.schedule(lat, Ev::Net(env.clone()));
             }
         }
@@ -669,6 +815,7 @@ impl Sim {
         };
         self.schedule(d, Ev::Restart(id));
         self.trace(|| format!("crash node {id}"));
+        self.note(|| format!("node {id} crashed"));
     }
 
     fn restart(&mut self, id: NodeId) {
@@ -694,6 +841,7 @@ impl Sim {
         let (t, inc) = (n.tick_us, n.incarnation);
         self.schedule(t, Ev::Tick(id, inc));
         self.trace(|| format!("restart node {id}"));
+        self.note(|| format!("node {id} restarted from its disk"));
     }
 
     fn leader(&self) -> Option<NodeId> {
@@ -711,7 +859,7 @@ impl Sim {
     }
 
     fn nemesis(&mut self) {
-        if !self.faults_on {
+        if !self.faults_on || !self.cfg.nemesis {
             return;
         }
         let d = self
@@ -753,6 +901,7 @@ impl Sim {
                 let d = self.rng.range(300 * MS, 3_000 * MS);
                 self.schedule(d, Ev::Heal);
                 self.trace(|| format!("partition {side:?} | rest"));
+                self.note(|| format!("network split: {side:?} | the rest"));
             }
             4 if self.cfg.partitions => {
                 // One-way: the leader can send but not hear back, or vice versa.
@@ -769,6 +918,13 @@ impl Sim {
                     self.schedule(d, Ev::Heal);
                     self.trace(|| {
                         format!("one-way partition around leader {l} (inbound blocked: {inbound})")
+                    });
+                    self.note(|| {
+                        if inbound {
+                            format!("one-way cut: leader {l} can send but not hear")
+                        } else {
+                            format!("one-way cut: leader {l} can hear but not send")
+                        }
                     });
                 }
             }
@@ -811,6 +967,9 @@ impl Sim {
                     self.trace(|| {
                         format!("leader {l} conf change {change:?} (voters {voters:?}): {r:?}")
                     });
+                    if r.is_ok() {
+                        self.note(|| format!("leader {l} proposes {change:?}"));
+                    }
                     self.handle_output(l, out);
                 }
             }
@@ -821,6 +980,9 @@ impl Sim {
                     let srv = self.nodes.get_mut(&l).unwrap().server.as_mut().unwrap();
                     srv.transfer_leadership(target, &mut out);
                     self.trace(|| format!("transfer leadership {l} -> {target}"));
+                    if target != l {
+                        self.note(|| format!("leader {l} hands leadership to {target}"));
+                    }
                     self.handle_output(l, out);
                 }
             }
@@ -910,6 +1072,23 @@ impl Sim {
                 if let Some(v) = seen {
                     self.clients[client].seen.insert(key, v);
                 }
+                if self.cfg.record {
+                    let res = match &result {
+                        OpResult::Ok => "ok".to_string(),
+                        OpResult::Value(Some(v)) => v.clone(),
+                        OpResult::Value(None) => "nil".into(),
+                        OpResult::Cas(true) => "ok".into(),
+                        OpResult::Cas(false) => "refused".into(),
+                    };
+                    let op = op_label(&self.history[cur.hist].op);
+                    let node = self.clients[client].target;
+                    self.recs.push(Rec::Op {
+                        at: self.now,
+                        node,
+                        op,
+                        res,
+                    });
+                }
                 self.stats.ops_ok += 1;
                 self.last_completion = self.now;
                 let d = self.rng.range(0, 20 * MS);
@@ -996,6 +1175,184 @@ impl Sim {
 
     pub fn history(&self) -> &[HistOp] {
         &self.history
+    }
+
+    // ----- visualizer -----------------------------------------------------
+
+    fn note(&mut self, s: impl FnOnce() -> String) {
+        if self.cfg.record {
+            let what = s();
+            self.recs.push(Rec::Fault { at: self.now, what });
+        }
+    }
+
+    fn record_lost(&mut self, from: NodeId, to: NodeId) {
+        if self.cfg.record {
+            self.recs.push(Rec::Lost {
+                from,
+                to,
+                at: self.now,
+            });
+        }
+    }
+
+    /// Simulated time, in microseconds.
+    pub fn now(&self) -> u64 {
+        self.now
+    }
+
+    pub fn config(&self) -> &SimConfig {
+        &self.cfg
+    }
+
+    pub fn stats(&self) -> &SimStats {
+        &self.stats
+    }
+
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+
+    /// True once the run reached its duration (or failed).
+    pub fn done(&self) -> bool {
+        self.failure.is_some()
+            || self
+                .queue
+                .keys()
+                .next()
+                .is_none_or(|&(t, _)| t > self.cfg.duration)
+    }
+
+    /// Process every event due at or before `until` (microseconds).
+    pub fn advance(&mut self, until: u64) {
+        while self.step_one(until) {}
+        if self.failure.is_none() {
+            self.now = self.now.max(until.min(self.cfg.duration));
+        }
+    }
+
+    /// Records since the last call.
+    pub fn take_records(&mut self) -> Vec<Rec> {
+        std::mem::take(&mut self.recs)
+    }
+
+    pub fn view(&self, log_tail: usize) -> Vec<NodeView> {
+        self.nodes
+            .iter()
+            .map(|(&id, n)| match &n.server {
+                None => NodeView {
+                    id,
+                    up: false,
+                    role: "down",
+                    term: n.disk.hs.term,
+                    leader: None,
+                    voted_for: None,
+                    commit: 0,
+                    applied: 0,
+                    last: n.disk.snap_index() + n.disk.log.len() as Index,
+                    snapshot: n.disk.snap_index(),
+                    voters: vec![],
+                    log: n
+                        .disk
+                        .log
+                        .iter()
+                        .rev()
+                        .take(log_tail)
+                        .rev()
+                        .map(|e| (e.index, e.term, entry_label(e)))
+                        .collect(),
+                    keys: vec![],
+                },
+                Some(s) => {
+                    let node = &s.node;
+                    let es = node.entries();
+                    NodeView {
+                        id,
+                        up: true,
+                        role: match node.role() {
+                            Role::Follower => "follower",
+                            Role::PreCandidate => "precandidate",
+                            Role::Candidate => "candidate",
+                            Role::Leader => "leader",
+                        },
+                        term: node.term(),
+                        leader: node.leader(),
+                        voted_for: node.voted_for(),
+                        commit: node.commit_index(),
+                        applied: s.applied_index(),
+                        last: node.last_index(),
+                        snapshot: node.snapshot_meta().index,
+                        voters: node.voters().to_vec(),
+                        log: es[es.len().saturating_sub(log_tail)..]
+                            .iter()
+                            .map(|e| (e.index, e.term, entry_label(e)))
+                            .collect(),
+                        keys: (0..self.cfg.keys)
+                            .filter_map(|k| {
+                                let key = format!("k{k}");
+                                s.sm.get(&key).map(|v| (key, v))
+                            })
+                            .collect(),
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Crash a node now. With `auto_restart` it comes back after a random
+    /// delay, as in the test runs; without, it stays down until
+    /// [`Sim::restart_node`].
+    pub fn crash_node(&mut self, id: NodeId, auto_restart: bool) {
+        if auto_restart {
+            self.crash(id);
+            return;
+        }
+        let Some(n) = self.nodes.get_mut(&id) else {
+            return;
+        };
+        if n.server.is_none() {
+            return;
+        }
+        n.server = None;
+        n.incarnation += 1;
+        n.was_leader_term = None;
+        self.stats.crashes += 1;
+        self.note(|| format!("node {id} crashed"));
+    }
+
+    pub fn restart_node(&mut self, id: NodeId) {
+        if self.nodes.contains_key(&id) {
+            self.restart(id);
+        }
+    }
+
+    /// Cut every link between `id` and the other nodes, both ways.
+    pub fn isolate(&mut self, id: NodeId) {
+        let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+        for &o in &ids {
+            if o != id {
+                self.blocked.insert((id, o));
+                self.blocked.insert((o, id));
+            }
+        }
+        self.stats.partitions += 1;
+        self.note(|| format!("node {id} cut off from the others"));
+    }
+
+    pub fn heal(&mut self) {
+        self.blocked.clear();
+        self.note(|| "network healed".into());
+    }
+
+    pub fn blocked(&self) -> Vec<(NodeId, NodeId)> {
+        self.blocked.iter().copied().collect()
+    }
+
+    /// Check the client history so far for linearizability.
+    pub fn check_history(&self) -> (Verdict, usize) {
+        let done: Vec<HistOp> = self.history.to_vec();
+        let r = check::check(&done, 2_000_000);
+        (r.verdict(), done.len())
     }
 }
 
