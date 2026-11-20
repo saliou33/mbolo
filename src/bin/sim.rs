@@ -54,7 +54,18 @@ fn configure(o: &Opts, seed: u64) -> SimConfig {
     c
 }
 
+#[cfg(unix)]
+unsafe extern "C" {
+    fn signal(sig: i32, handler: usize) -> usize;
+}
+
 fn main() {
+    // Default SIGPIPE handling, so `mbolo-sim --trace | head` exits quietly
+    // instead of panicking on a closed pipe (13 = SIGPIPE, 0 = SIG_DFL).
+    #[cfg(unix)]
+    unsafe {
+        signal(13, 0);
+    }
     if std::env::args()
         .nth(1)
         .is_some_and(|a| a == "--version" || a == "-V")
