@@ -26,6 +26,17 @@ speaker).
 - Real cluster: tokio TCP nodes, a CLI, a fault-injecting userspace proxy
   (no root needed), kill -9.
 
+## Install
+
+```sh
+curl -fsSL https://mbolo.zaleo.dev/install.sh | sh   # Linux and macOS, x86_64 and arm64
+mbolo-cli --version
+```
+
+The script checks the archive's SHA-256 and installs `mbolo-node`, `mbolo-cli`
+and `mbolo-sim` to `~/.local/bin`. Product page, docs and a live visualizer:
+https://mbolo.zaleo.dev.
+
 The teaching companion is [docs/LEARNING.md](docs/LEARNING.md): why each
 Raft rule exists, how the checker and simulator work, and the bugs the
 simulator found in this code.
@@ -329,3 +340,33 @@ Details and traces in LEARNING.md section 6.
 - Snapshots are sent in one message and rebuilt in memory; fine for small
   state, not for gigabytes.
 - One single-key register model; no multi-key transactions.
+
+## Web page, visualizer and releases
+
+The site at https://mbolo.zaleo.dev lives in `web/` (Vite, FR at `/`, EN at
+`/en/`; see `web/DESIGN.md`).
+
+- **Visualizer.** `web/viz` is a tiny cdylib that depends on this crate
+  without its network layer (`default-features = false`; tokio sits behind the
+  `net` feature) and exposes the simulator to the page through a plain C ABI
+  (JSON out). The page runs the real `Sim`: a 5-node playground where the
+  visitor crashes, isolates and heals nodes and checks the history for
+  linearizability, and a seed replay that runs `SimConfig::new(seed)` exactly
+  as `mbolo-sim --seed N` does and shows the same fingerprint. Recording
+  (`SimConfig::record`) never touches the PRNG, so recorded and unrecorded runs
+  are identical. Rebuild with `web/scripts/build-wasm.sh` (the `.wasm` is
+  committed).
+- **Numbers.** `web/scripts/stats.mjs` reads `bench/results` into
+  `web/src/stats.json`; `web/scripts/quickstart.sh` runs the home page's quick
+  start with the installed binaries and records the transcript.
+- **Releases.** Push a `vX.Y.Z` tag: `.github/workflows/release.yml` builds
+  static Linux (musl, x86_64 and aarch64 via cargo-zigbuild) and macOS (arm64,
+  x86_64) archives with `SHA256SUMS` and attaches them to the private GitHub
+  release. Then `scripts/publish_release.sh vX.Y.Z` copies them to
+  `assets.zaleo.dev/mbolo/X.Y.Z/` (R2 bucket `zaleo-assets`) and writes
+  `web/src/release.json`; bump `version` in Cargo.toml first, and commit the
+  JSON so the site and `install.sh` point at the new version.
+- **Hosting.** Coolify on vps2, app `mbolo-web` (uuid `8jirellwuwvoola1xldll8si`,
+  root `Dockerfile` -> nginx, `deploy/nginx.conf`), deployed on every push to
+  master; Cloudflare proxied DNS.
+

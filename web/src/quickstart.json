@@ -1,0 +1,100 @@
+{
+    "fr": {
+        "leader": 1,
+        "2": [
+            [
+                "mbolo-cli put ville Dakar",
+                "OK"
+            ],
+            [
+                "mbolo-cli get ville",
+                "Dakar"
+            ],
+            [
+                "mbolo-cli status | cut -c1-52",
+                "node 1: Leader    term 1    leader 1     commit 2   \nnode 2: Follower  term 1    leader 1     commit 2   \nnode 3: Follower  term 1    leader 1     commit 2   "
+            ]
+        ],
+        "3": [
+            [
+                "pkill -9 -f 'mbolo-node --id 1'",
+                ""
+            ],
+            [
+                "mbolo-cli put ville Thi\u00e8s",
+                "OK"
+            ],
+            [
+                "mbolo-cli get ville",
+                "Thi\u00e8s"
+            ],
+            [
+                "mbolo-cli status | cut -c1-52",
+                "node 1: down (Connection refused (os error 111))\nnode 2: Leader    term 2    leader 2     commit 4   \nnode 3: Follower  term 2    leader 2     commit 4   "
+            ]
+        ],
+        "4": [
+            [
+                "mbolo-node --id 1 --peers $P --client 127.0.0.1:8001 --data mbolo/n1 2>/dev/null &",
+                ""
+            ],
+            [
+                "mbolo-cli status | cut -c1-52",
+                "node 1: Follower  term 2    leader 2     commit 4   \nnode 2: Leader    term 2    leader 2     commit 4   \nnode 3: Follower  term 2    leader 2     commit 4   "
+            ],
+            [
+                "mbolo-cli get ville",
+                "Thi\u00e8s"
+            ]
+        ]
+    },
+    "en": {
+        "leader": 2,
+        "2": [
+            [
+                "mbolo-cli put city Dakar",
+                "OK"
+            ],
+            [
+                "mbolo-cli get city",
+                "Dakar"
+            ],
+            [
+                "mbolo-cli status | cut -c1-52",
+                "node 1: Follower  term 1    leader 2     commit 2   \nnode 2: Leader    term 1    leader 2     commit 2   \nnode 3: Follower  term 1    leader 2     commit 2   "
+            ]
+        ],
+        "3": [
+            [
+                "pkill -9 -f 'mbolo-node --id 2'",
+                ""
+            ],
+            [
+                "mbolo-cli put city Thi\u00e8s",
+                "OK"
+            ],
+            [
+                "mbolo-cli get city",
+                "Thi\u00e8s"
+            ],
+            [
+                "mbolo-cli status | cut -c1-52",
+                "node 1: Follower  term 2    leader 3     commit 4   \nnode 2: down (Connection refused (os error 111))\nnode 3: Leader    term 2    leader 3     commit 4   "
+            ]
+        ],
+        "4": [
+            [
+                "mbolo-node --id 2 --peers $P --client 127.0.0.1:8002 --data mbolo/n2 2>/dev/null &",
+                ""
+            ],
+            [
+                "mbolo-cli status | cut -c1-52",
+                "node 1: Follower  term 2    leader 3     commit 4   \nnode 2: Follower  term 2    leader 3     commit 4   \nnode 3: Leader    term 2    leader 3     commit 4   "
+            ],
+            [
+                "mbolo-cli get city",
+                "Thi\u00e8s"
+            ]
+        ]
+    }
+}

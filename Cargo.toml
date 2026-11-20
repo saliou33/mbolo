@@ -10,7 +10,7 @@ homepage = "https://mbolo.zaleo.dev"
 documentation = "https://mbolo.zaleo.dev/en/docs/"
 keywords = ["raft", "consensus", "key-value", "simulation", "distributed"]
 categories = ["database-implementations", "command-line-utilities"]
-exclude = ["/web", "/bench", "/scripts", "/.github", "/target", "/data", "*.log"]
+exclude = ["/web", "/bench", "/scripts", "/.github", "/target", "/data", "/deploy", "/Dockerfile", "/.dockerignore", "*.log"]
 
 [dependencies]
 bincode = "1.3.3"

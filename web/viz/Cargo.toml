@@ -1,0 +1,20 @@
+[package]
+name = "mbolo-viz"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Mbolo's deterministic simulator compiled to WebAssembly for the web page"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mbolo = { path = "../..", default-features = false }
+serde_json = "1.0.154"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

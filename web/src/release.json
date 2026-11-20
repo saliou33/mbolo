@@ -1,0 +1,31 @@
+{
+  "version": "0.1.0",
+  "base": "https://assets.zaleo.dev/mbolo/0.1.0",
+  "crates_io": false,
+  "files": [
+    {
+      "platform": "linux-x86_64",
+      "name": "mbolo-0.1.0-linux-x86_64.tar.gz",
+      "sha256": "9d21b487806dda84b840f36601e5a70fd2f6b9df989243bcbcdd997599553a7d",
+      "bytes": 1536351
+    },
+    {
+      "platform": "linux-aarch64",
+      "name": "mbolo-0.1.0-linux-aarch64.tar.gz",
+      "sha256": "a12dd54e0b799bec6a7c12ec0e66efd9e7772bfa4d179b23ae32064396012394",
+      "bytes": 1492954
+    },
+    {
+      "platform": "macos-arm64",
+      "name": "mbolo-0.1.0-macos-arm64.tar.gz",
+      "sha256": "50ada0a1a57735e4e85c64cb3ece15a1c0cfb11f962cc7b359b17879335cb744",
+      "bytes": 1225115
+    },
+    {
+      "platform": "macos-x86_64",
+      "name": "mbolo-0.1.0-macos-x86_64.tar.gz",
+      "sha256": "f3d6cf786629555232109d065873cfbd71c895ad9327a9bef987d6a2e8f5a200",
+      "bytes": 1313922
+    }
+  ]
+}

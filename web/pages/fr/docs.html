@@ -1,0 +1,128 @@
+<section class="docs">
+<div class="wrap">
+<nav class="toc" aria-label="Sommaire">
+<a href="#installer">Installer</a>
+<a href="#cluster">Lancer un cluster</a>
+<a href="#cli">mbolo-cli</a>
+<a href="#node">mbolo-node</a>
+<a href="#membres">Changer les membres</a>
+<a href="#sim">mbolo-sim</a>
+<a href="#tests">Tests et mesures</a>
+<a href="{{route:home}}#limites">Limites</a>
+</nav>
+<article class="prose">
+<h1>Documentation</h1>
+<p class="lede">Mbolo tient en trois binaires&#8239;: <code>mbolo-node</code> fait tourner un nœud, <code>mbolo-cli</code> lui parle, <code>mbolo-sim</code> rejoue le simulateur des tests.</p>
+
+<h2 id="installer">Installer</h2>
+<p>Le script détecte le système et le processeur, télécharge l’archive depuis <code>assets.zaleo.dev</code>, vérifie sa somme SHA-256 puis copie les binaires dans <code>~/.local/bin</code>.</p>
+<div class="term"><pre><span class="p">$ </span>curl -fsSL https://mbolo.zaleo.dev/install.sh | sh
+<span class="p">$ </span>mbolo-cli --version
+<span class="o">mbolo-cli {{stat:version}}</span></pre></div>
+<p>Deux variables changent son comportement&#8239;: <code>MBOLO_INSTALL_DIR</code> (le dossier cible) et <code>MBOLO_VERSION</code>. À la main&#8239;:</p>
+<div class="term"><pre><span class="p">$ </span>curl -fsSLO https://assets.zaleo.dev/mbolo/{{stat:version}}/mbolo-{{stat:version}}-linux-x86_64.tar.gz
+<span class="p">$ </span>curl -fsSLO https://assets.zaleo.dev/mbolo/{{stat:version}}/SHA256SUMS
+<span class="p">$ </span>sha256sum -c --ignore-missing SHA256SUMS
+<span class="o">mbolo-{{stat:version}}-linux-x86_64.tar.gz: OK</span></pre></div>
+<p>Les archives Linux sont statiques (musl)&#8239;: elles tournent sur toute distribution. Pour désinstaller, supprimez <code>~/.local/bin/mbolo-*</code>.</p>
+
+<h2 id="cluster">Lancer un cluster</h2>
+<p><code>--peers</code> liste tous les nœuds et leur adresse entre pairs&#8239;; l’entrée de son propre identifiant est l’adresse où le nœud écoute. <code>--client</code> est l’adresse des clients, <code>--data</code> le dossier du journal.</p>
+<div class="term"><pre><span class="p">$ </span>P=1=127.0.0.1:7001,2=127.0.0.1:7002,3=127.0.0.1:7003
+<span class="p">$ </span>for i in 1 2 3; do
+    mbolo-node --id $i --peers $P --client 127.0.0.1:800$i --data mbolo/n$i 2>/dev/null &amp;
+  done
+<span class="p">$ </span>mbolo-cli status
+<span class="p">$ </span>pkill mbolo-node        <span class="c"># tout arrêter ; les données restent dans mbolo/</span></pre></div>
+<p>Pour cinq nœuds, ajoutez <code>4=…:7004,5=…:7005</code> à <code>P</code>, bouclez jusqu’à 5 et donnez au client les cinq adresses avec <code>MBOLO_NODES</code>. Sur plusieurs machines, remplacez <code>127.0.0.1</code> par les vraies adresses&#8239;: les échanges ne sont ni chiffrés ni authentifiés, gardez-les sur un réseau privé.</p>
+
+<h2 id="cli">mbolo-cli</h2>
+<p>Le client essaie les nœuds dans l’ordre, suit les redirections vers le leader et renvoie la même requête (même numéro de séquence) en cas d’échec&#8239;: une écriture n’est jamais appliquée deux fois.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Commande</th><th>Effet</th></tr></thead>
+<tbody>
+<tr><td><code>get CLÉ</code></td><td>Lecture linéarisable. Affiche la valeur, ou <code>(nil)</code>.</td></tr>
+<tr><td><code>put CLÉ VALEUR</code></td><td>Écrit la valeur. Affiche <code>OK</code> une fois validée par une majorité.</td></tr>
+<tr><td><code>cas CLÉ AVANT APRÈS</code></td><td>Compare-and-set. <code>-</code> pour AVANT veut dire «&#8239;la clé n’existe pas&#8239;».</td></tr>
+<tr><td><code>status</code></td><td>Rôle, mandat, leader, index validé, appliqué et dernier, instantané, nombre de fsync et votants, pour chaque nœud.</td></tr>
+<tr><td><code>transfer N</code></td><td>Demande au leader de passer la main au nœud N.</td></tr>
+<tr><td><code>add N</code>, <code>remove N</code></td><td>Ajoute ou retire un votant (un seul changement à la fois).</td></tr>
+<tr><td><code>--nodes A,B,C</code></td><td>Adresses clients des nœuds. Sinon <code>MBOLO_NODES</code>, sinon <code>127.0.0.1:8001-8003</code>.</td></tr>
+</tbody></table></div>
+<p>Si une commande échoue avec «&#8239;may or may not have been applied&#8239;», le cluster n’a pas répondu à temps&#8239;: l’opération a pu être appliquée ou non. Relisez avant de réessayer.</p>
+
+<h2 id="node">mbolo-node</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Option</th><th>Défaut</th><th>Rôle</th></tr></thead>
+<tbody>
+<tr><td><code>--id N</code></td><td></td><td>Identifiant du nœud, présent dans <code>--peers</code>.</td></tr>
+<tr><td><code>--peers ID=ADDR,…</code></td><td></td><td>Tous les nœuds et leur adresse entre pairs.</td></tr>
+<tr><td><code>--client ADDR</code></td><td></td><td>Adresse d’écoute des clients.</td></tr>
+<tr><td><code>--data DIR</code></td><td></td><td>Journal (WAL avec CRC) et instantanés.</td></tr>
+<tr><td><code>--read-mode</code></td><td><code>readindex</code></td><td><code>log</code>, <code>readindex</code> ou <code>lease</code>&#8239;: comment une lecture prouve qu’elle est à jour.</td></tr>
+<tr><td><code>--batch on|off</code></td><td><code>on</code></td><td>Un fsync pour toutes les écritures en attente.</td></tr>
+<tr><td><code>--pipeline on|off</code></td><td><code>on</code></td><td>Plusieurs AppendEntries en vol par suiveur.</td></tr>
+<tr><td><code>--snapshot-every N</code></td><td><code>10000</code></td><td>Instantané toutes les N entrées appliquées.</td></tr>
+<tr><td><code>--tick-ms</code></td><td><code>10</code></td><td>Durée d’un tick. Élection après 15 à 30 ticks, battement tous les 3.</td></tr>
+<tr><td><code>--voters 1,2,3</code></td><td>tous</td><td>Votants au départ&#8239;; les autres nœuds attendent un <code>add</code>.</td></tr>
+<tr><td><code>--unsafe-no-fsync</code></td><td></td><td>Pour comparer en benchmark seulement&#8239;: perd des écritures validées en cas de panne.</td></tr>
+</tbody></table></div>
+
+<h2 id="membres">Changer les membres</h2>
+<p>Démarrez quatre nœuds dont trois votants, puis ajoutez le quatrième et retirez le premier. Un deuxième changement est refusé tant que le premier n’est pas validé.</p>
+<div class="term"><pre><span class="p">$ </span>P=1=127.0.0.1:7001,2=127.0.0.1:7002,3=127.0.0.1:7003,4=127.0.0.1:7004
+<span class="p">$ </span>for i in 1 2 3 4; do
+    mbolo-node --id $i --peers $P --client 127.0.0.1:800$i --data mbolo/n$i --voters 1,2,3 2>/dev/null &amp;
+  done
+<span class="p">$ </span>export MBOLO_NODES=127.0.0.1:8001,127.0.0.1:8002,127.0.0.1:8003,127.0.0.1:8004
+<span class="p">$ </span>mbolo-cli add 4
+<span class="p">$ </span>mbolo-cli remove 1</pre></div>
+
+<h2 id="sim">mbolo-sim</h2>
+<p>Le simulateur fait tourner le même code serveur que <code>mbolo-node</code>, mais le temps, le réseau et le disque sont simulés à partir d’une graine. Une graine décrit toute une exécution&#8239;: un échec se rejoue à l’identique.</p>
+<div class="term"><pre><span class="p">$ </span>mbolo-sim --seeds 0..200 --threads 4
+<span class="o">seeds: 200  failed: 0  conf changes: 0  wall: 1.1s  (174.5 seeds/s)
+simulated: 3156082 events, 1544507 messages (133341 dropped), 858 crashes (465 torn), 600 partitions, 1076 elections, 162074 client ops ok, 1 indeterminate</span>
+<span class="p">$ </span>mbolo-sim --seeds 0..2000 --bug read-without-quorum --stop-on-failure
+<span class="o">FAIL seed 19: t=11999ms: linearizability violation on keys ["k0"] (976 ops)
+  replay: mbolo-sim --seed 19 --bug read-without-quorum --trace</span></pre></div>
+<div class="table-wrap"><table>
+<thead><tr><th>Option</th><th>Rôle</th></tr></thead>
+<tbody>
+<tr><td><code>--seed N</code>, <code>--seeds A..B</code></td><td>Une graine, ou un intervalle.</td></tr>
+<tr><td><code>--threads T</code></td><td>Graines en parallèle.</td></tr>
+<tr><td><code>--trace</code></td><td>Imprime les changements de rôle, les pannes et les réponses aux clients.</td></tr>
+<tr><td><code>--read-mode</code></td><td><code>log</code>, <code>readindex</code> (défaut) ou <code>lease</code>.</td></tr>
+<tr><td><code>--drift F</code></td><td>Erreur d’horloge maximale par nœud (0,3 = ±30&nbsp;%).</td></tr>
+<tr><td><code>--membership</code></td><td>5 emplacements, votants {1,2,3}, ajouts et retraits pendant les pannes.</td></tr>
+<tr><td><code>--no-crashes</code>, <code>--no-partitions</code></td><td>Retire une famille de pannes.</td></tr>
+<tr><td><code>--duration-ms MS</code></td><td>Durée simulée (12&nbsp;000 par défaut, pannes pendant les 8 premières secondes).</td></tr>
+<tr><td><code>--bug NOM</code></td><td>Injecte un bug connu, pour vérifier que les tests l’attrapent.</td></tr>
+<tr><td><code>--stop-on-failure</code>, <code>--json PATH</code></td><td>S’arrêter au premier échec&#8239;; écrire le résumé en JSON.</td></tr>
+</tbody></table></div>
+
+<h2 id="tests">Tests et mesures</h2>
+<p>Après chaque étape simulée, quatre invariants de Raft sont vérifiés&#8239;: un seul leader par mandat, journaux cohérents, leader complet, entrées validées immuables. À la fin, chaque opération client est vérifiée linéarisable (recherche de Wing-Gong-Lowe, par clé), les répliques doivent converger et le cluster doit recommencer à répondre.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Campagne</th><th>Résultat</th></tr></thead>
+<tbody>
+<tr><td>Simulation</td><td>{{stat:seeds}} graines, {{stat:sim_failed}} échec&#8239;; {{stat:sim_crashes}} crashs dont {{stat:sim_torn}} au milieu d’une écriture, {{stat:sim_partitions}} coupures, dérive d’horloge jusqu’à ±50&nbsp;%.</td></tr>
+<tr><td>Façon Jepsen</td><td>{{stat:jepsen_runs}} runs de 60&nbsp;s sur de vrais processus, {{stat:jepsen_ops}} opérations, {{stat:jepsen_kills}} <code>kill -9</code>, {{stat:jepsen_cuts}} coupures, {{stat:jepsen_conf}} changements de membres&#8239;: {{stat:jepsen_anomalies}} anomalie.</td></tr>
+<tr><td>Mutations</td><td>{{stat:mut_caught}} bugs plantés sur {{stat:mut_total}} attrapés. Le bug de la figure&nbsp;8 ne l’est jamais en 20&nbsp;000 graines&#8239;: le no-op du nouveau leader le masque.</td></tr>
+</tbody></table></div>
+<h3>Performances</h3>
+<p>3 nœuds sur un i7-10510U (4 cœurs, WSL2, ext4 sur disque virtuel), chaque écriture fsyncée sur le leader et un suiveur. Médianes de 3 runs.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Mesure</th><th>Débit</th><th>p50</th><th>p99</th></tr></thead>
+<tbody>
+<tr><td>Écritures, 64 clients</td><td>{{stat:writes}}/s</td><td>{{stat:writes_p50}}&nbsp;ms</td><td>{{stat:writes_p99}}&nbsp;ms</td></tr>
+<tr><td>Lectures par bail</td><td>{{stat:r_lease}}/s</td><td>{{stat:r_lease_p50}}&nbsp;ms</td><td></td></tr>
+<tr><td>Lectures ReadIndex</td><td>{{stat:r_ri}}/s</td><td>{{stat:r_ri_p50}}&nbsp;ms</td><td></td></tr>
+<tr><td>Lectures par le journal</td><td>{{stat:r_log}}/s</td><td>{{stat:r_log_p50}}&nbsp;ms</td><td></td></tr>
+<tr><td>Bascule après <code>kill -9</code> du leader, 3 nœuds</td><td></td><td>{{stat:fo3}}&nbsp;ms</td><td>{{stat:fo3_p99}}&nbsp;ms</td></tr>
+<tr><td>Bascule, 5 nœuds</td><td></td><td>{{stat:fo5}}&nbsp;ms</td><td></td></tr>
+</tbody></table></div>
+<p>Les binaires publiés ne contiennent pas le banc Jepsen ni les benchmarks. Le code source est privé pour l’instant&#8239;; écrivez à <a href="mailto:hello@zaleo.dev">hello@zaleo.dev</a> pour y accéder.</p>
+</article>
+</div>
+</section>
