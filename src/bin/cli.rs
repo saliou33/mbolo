@@ -54,8 +54,12 @@ async fn main() {
         },
         ["status"] => {
             for n in 1..=addrs.len() as u64 {
-                match c.status(n).await {
-                    Ok(s) => println!(
+                use std::io::Write;
+                // writeln, not println: `mbolo-cli status | head -1` must not panic.
+                let mut out = std::io::stdout();
+                let _ = match c.status(n).await {
+                    Ok(s) => writeln!(
+                        out,
                         "node {}: {:<9} term {:<4} leader {:<5} commit {:<8} applied {:<8} last {:<8} snapshot {:<8} keys {} fsyncs {} voters {:?}",
                         s.id,
                         s.role,
@@ -69,8 +73,8 @@ async fn main() {
                         s.fsyncs,
                         s.voters
                     ),
-                    Err(e) => println!("node {n}: down ({e})"),
-                }
+                    Err(e) => writeln!(out, "node {n}: down ({e})"),
+                };
             }
             return;
         }

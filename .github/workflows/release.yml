@@ -25,18 +25,18 @@ jobs:
           - target: aarch64-unknown-linux-musl
             name: linux-aarch64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal && rustup target add ${{ matrix.target }}
       - run: pip install cargo-zigbuild
       - run: cargo zigbuild --release --locked --target ${{ matrix.target }} $BINS
       - run: scripts/package.sh ${{ matrix.target }} ${{ matrix.name }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: ${{ matrix.name }}
           path: dist/*
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     strategy:
       matrix:
         include:
@@ -45,11 +45,11 @@ jobs:
           - target: x86_64-apple-darwin
             name: macos-x86_64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal && rustup target add ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }} $BINS
       - run: scripts/package.sh ${{ matrix.target }} ${{ matrix.name }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: ${{ matrix.name }}
           path: dist/*
@@ -60,7 +60,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: dist
           merge-multiple: true
@@ -69,7 +69,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Binaries also at https://assets.zaleo.dev/mbolo/${GITHUB_REF_NAME#v}/"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: all
           path: dist/*
