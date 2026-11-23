@@ -15,7 +15,7 @@ const ROUTES = {
 };
 const META = {
   fr: {
-    home: ["Mbolo · une base clé-valeur répliquée, en Rust", "Mbolo réplique vos données sur 3 ou 5 nœuds avec Raft. Testé par 30 000 simulations déterministes et des runs façon Jepsen. Voyez le vrai cluster tourner dans votre navigateur."],
+    home: ["Mbolo · une base de données clé-valeur répliquée, en Rust", "Mbolo réplique vos données sur 3 ou 5 nœuds avec Raft. Testé par 30 000 simulations déterministes et des runs façon Jepsen. Voyez le vrai cluster tourner dans votre navigateur."],
     docs: ["Documentation · Mbolo", "Installer Mbolo, lancer un cluster, les commandes de mbolo-cli, les options de mbolo-node et du simulateur."],
     credits: ["Crédits · Mbolo", "Les polices, articles et logiciels utilisés par Mbolo."],
   },
