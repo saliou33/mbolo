@@ -1,0 +1,92 @@
+<section class="learn">
+<div class="wrap">
+<article class="prose">
+<h1>Comprendre Raft en le cassant</h1>
+<p class="lede">Cinq machines. N’importe laquelle peut tomber, n’importe quel message peut se perdre. Comment se mettent-elles d’accord sur l’ordre des écritures, sans chef qui ait le droit de tomber en panne&#8239;?</p>
+<p>Vous ne savez sans doute pas encore répondre. À la fin de cette page, oui, parce que vous aurez cassé vous-même le cluster à droite. C’est le vrai code Raft de Mbolo qui tourne, pas une animation. Avant chaque réponse, faites un pronostic&#8239;: c’est en se trompant qu’on retient.</p>
+
+<h2 id="majorite">1. La règle de la majorité</h2>
+<p>Une écriture est acquise dès qu’une majorité de nœuds l’a stockée. Sur cinq nœuds, il en faut trois.</p>
+<details class="predict"><summary><strong>Votre pronostic.</strong> On arrête trois nœuds sur cinq. Les deux restants continuent-ils d’accepter des écritures&#8239;?</summary>
+<p>Non. Deux nœuds ne font pas une majorité&#8239;: aucun ne peut être élu, rien n’est validé, le compteur <code>ops</code> se fige. Relancez un nœud&#8239;: on repasse à trois, un leader est élu en une ou deux secondes de temps simulé et les écritures reprennent.</p>
+<p>Pourquoi une majorité et pas «&#8239;ceux qui restent&#8239;»&#8239;? Deux majorités des cinq mêmes nœuds ont toujours au moins un nœud en commun. C’est lui qui transmet chaque écriture validée au leader suivant.</p>
+</details>
+<div class="try"><h3>À tester</h3><p>Cliquez un nœud, appuyez sur <em>Arrêter</em>, et recommencez sur deux autres. Les survivants passent en <em>pré-vote</em> et le compteur s’arrête. Sélectionnez ensuite un nœud arrêté et appuyez sur <em>Relancer</em>.</p></div>
+<div class="wrong"><h3>L’idée fausse classique</h3><p>«&#8239;Plus de nœuds, plus de pannes supportées.&#8239;» À quatre nœuds, la majorité est à trois&#8239;: on ne survit qu’à une panne, comme à trois. D’où les clusters de taille impaire.</p></div>
+
+<h2 id="election">2. Élections et mandats</h2>
+<p>Le leader envoie un heartbeat toutes les 30&nbsp;ms. Un suiveur qui n’entend rien pendant 150 à 300&nbsp;ms (chaque nœud tire son délai au hasard) se présente à l’élection, dans un nouveau <em>mandat</em> (le <em>term</em> du papier).</p>
+<details class="predict"><summary><strong>Votre pronostic.</strong> On arrête le leader. Combien de temps avant le suivant, et que devient le numéro de mandat&#8239;?</summary>
+<p>Entre 150 et 300&nbsp;ms de temps simulé&#8239;: le délai du premier suiveur qui perd patience. Le mandat augmente d’exactement un. S’il augmente de deux, deux suiveurs se sont présentés en même temps, se sont partagé les voix et ont recommencé. C’est pour éviter ça que les délais sont aléatoires.</p>
+</details>
+<details class="predict"><summary><strong>Votre pronostic.</strong> Le nœud dont l’horloge va le plus vite gagne-t-il toujours&#8239;?</summary>
+<p>Non. Un nœud ne vote que pour un candidat dont le journal est au moins aussi à jour que le sien. Un nœud rapide mais en retard ne récolte que des refus. C’est cette règle qui garantit que le gagnant a déjà toutes les entrées validées. Les tests de Mbolo la retirent exprès (<code>--bug skip-log-check</code>)&#8239;: des données validées disparaissent alors dans plus de la moitié des simulations.</p>
+</details>
+<div class="try"><h3>À tester</h3><p>Passez en vitesse ×0,02, appuyez sur <em>Arrêter le leader</em> et suivez les demandes de vote. Notez le mandat affiché au-dessus de chaque nœud, avant et après.</p></div>
+
+<h2 id="partition">3. Un leader coupé du reste</h2>
+<details class="predict"><summary><strong>Votre pronostic.</strong> On isole le leader. Il n’est pas tombé. Continue-t-il d’accepter des écritures&#8239;?</summary>
+<p>Il peut les ajouter à son propre journal, mais jamais les valider&#8239;: aucune majorité ne l’entend. Au bout d’un délai d’élection sans réponse, il se retire de lui-même (check-quorum). Pendant ce temps, les quatre autres élisent un leader au mandat suivant et continuent. Quand vous réparez le réseau, l’ancien leader voit le mandat plus élevé, redevient suiveur, et ses entrées non validées sont écrasées.</p>
+</details>
+<details class="predict"><summary><strong>Votre pronostic.</strong> Isolez maintenant un suiveur quelques secondes, puis réparez. Son retour va-t-il déranger le leader&#8239;?</summary>
+<p>Pas ici. Un nœud isolé demande d’abord «&#8239;voteriez-vous pour moi&#8239;?&#8239;» sans augmenter son mandat (le pré-vote). Personne ne répond, son mandat ne bouge pas, et il revient sans bruit. Sans pré-vote, il augmenterait son mandat à chaque délai écoulé et, à son retour, forcerait le leader en place à se retirer.</p>
+</details>
+<div class="wrong"><h3>L’idée fausse classique</h3><p>«&#8239;Un leader sait quand il a été remplacé.&#8239;» Impossible&#8239;: de l’intérieur d’une partition, le silence ressemble à de la lenteur. La sûreté ne compte jamais sur l’ancien leader pour s’en rendre compte. Seule une majorité peut valider, et il n’y en a qu’une.</p></div>
+
+<h2 id="validation">4. Présent sur une majorité, pas encore validé</h2>
+<p>Dans les journaux, les cases en pointillé sont les entrées pas encore validées. Les couleurs sont les mandats.</p>
+<details class="predict"><summary><strong>Votre pronostic.</strong> Une entrée du mandat 2 est sur trois nœuds sur cinq. Un leader du mandat 3 est élu. Cette entrée peut-elle encore être effacée&#8239;?</summary>
+<p>Oui. C’est la figure&nbsp;8 du papier Raft. Un leader ne compte les copies que pour les entrées de son propre mandat&#8239;; les plus anciennes sont validées par ricochet, quand une entrée plus récente est validée par-dessus. C’est pourquoi chaque nouveau leader ajoute tout de suite une entrée vide (un no-op) dans son mandat.</p>
+</details>
+<p>Pour être honnête&#8239;: en 20&nbsp;000 simulations aléatoires, Mbolo n’a jamais attrapé un bug qui casse cette règle. Le no-op le masque. C’est un test unitaire qui la verrouille.</p>
+
+<h2 id="lectures">5. Les lectures, là où il est tentant de tricher</h2>
+<details class="predict"><summary><strong>Votre pronostic.</strong> Le leader peut-il répondre à un <code>get</code> directement depuis sa mémoire&#8239;?</summary>
+<p>Pas sans risque. Il a peut-être été remplacé il y a un instant sans le savoir (partie&nbsp;3), et renverrait une valeur périmée. Mbolo propose trois façons de prouver qu’une lecture est à jour&#8239;:</p>
+<ul>
+<li><strong>Par le journal</strong>&#8239;: la lecture passe comme une écriture. Sûr, le plus lent ({{stat:r_log}} lectures/s).</li>
+<li><strong>ReadIndex</strong>&#8239;: un tour de heartbeat confirme qu’il est toujours leader, sans disque ({{stat:r_ri}}/s). C’est le mode du cluster de cette page.</li>
+<li><strong>Bail (lease)</strong>&#8239;: aucun aller-retour ({{stat:r_lease}}/s), tant que les horloges ne dérivent pas trop.</li>
+</ul>
+</details>
+<div class="try"><h3>À tester</h3><p>Cassez des choses un moment, réparez, puis appuyez sur <em>Vérifier l’historique</em>. Chaque lecture et écriture des deux clients est vérifiée&#8239;: a-t-elle pris effet en un instant précis, entre l’appel et la réponse&#8239;?</p></div>
+
+<h2 id="exercices">Vérifiez vos acquis</h2>
+<details class="ex"><summary><span class="lvl">★</span> Pourquoi un cluster de 4 nœuds ne supporte-t-il qu’une seule panne&#8239;?</summary><p>La majorité de 4, c’est 3. Si deux nœuds tombent, il en reste deux&#8239;: pas de majorité. Les tailles impaires donnent la meilleure tolérance par nœud.</p></details>
+<details class="ex"><summary><span class="lvl">★★</span> Un <code>put</code> part en timeout côté client. Peut-on le renvoyer sans risque&#8239;?</summary><p>Seulement si le renvoi est reconnaissable. Le client Mbolo renvoie avec le même numéro de séquence&#8239;; chaque nœud garde le dernier numéro et son résultat par client, donc un doublon reçoit le résultat déjà calculé au lieu d’être appliqué deux fois. Un <code>cas</code> renvoyé naïvement pourrait passer deux fois.</p></details>
+<details class="ex"><summary><span class="lvl">★★</span> Un nœud vote au mandat 5, puis tombe avant d’avoir écrit son vote sur disque. Qu’est-ce qui peut mal tourner&#8239;?</summary><p>Au redémarrage, il a oublié son vote et peut revoter au mandat 5 pour un autre candidat&#8239;: deux leaders dans le même mandat. D’où le fsync du vote avant d’envoyer la réponse. Les tests de Mbolo injectent ce bug sous le nom <code>forget-vote</code>&#8239;; il faut un crash au pire moment, donc il ne sort qu’environ une simulation sur 400.</p></details>
+<details class="ex"><summary><span class="lvl">★★★</span> Installez Mbolo et lancez <code>mbolo-sim --seeds 0..200 --bug skip-log-check</code>. D’abord, pariez&#8239;: combien des 200 simulations échouent, et quelle vérification les attrape&#8239;?</summary><p>Entre la moitié et 60&nbsp;% (119 sur 200 chez nous), presque toutes sur <em>leader completeness</em>&#8239;: un leader a été élu sans une entrée déjà validée. Rejouez-en une avec la commande <code>--trace</code> affichée et trouvez le vote qui aurait dû être refusé.</p></details>
+
+<div class="explain"><h3>À vous d’expliquer</h3><p>En trois phrases, à un collègue&#8239;: pourquoi deux leaders peuvent-ils exister au même moment, sans jamais valider tous les deux&#8239;? Si vous avez besoin du mot «&#8239;horloge&#8239;», relisez la partie&nbsp;3.</p></div>
+
+<h2 id="suite">Pour aller plus loin</h2>
+<ul>
+<li><a href="{{route:docs}}">La documentation</a>&#8239;: lancez un vrai cluster de trois nœuds et tuez-le au <code>kill -9</code>.</li>
+<li><a href="{{route:home}}#tests">Rejouer une graine de test</a>&#8239;: la même exécution que <code>mbolo-sim --seed 18</code>, pannes comprises.</li>
+<li><a href="https://raft.github.io/raft.pdf">Le papier Raft</a> (Ongaro et Ousterhout, en anglais). La figure&nbsp;2 est la checklist que suit ce code.</li>
+<li><a href="https://jepsen.io/consistency/models/linearizable">La linéarisabilité, par Jepsen</a> (en anglais)&#8239;: ce que vérifie <em>Vérifier l’historique</em>.</li>
+</ul>
+</article>
+<aside class="learn-viz" aria-label="Cluster en direct">
+<div class="viz" data-viz="play">
+<div class="viz-head"><div class="viz-title"><span class="dot" aria-hidden="true"></span><span>Cluster de 5 nœuds, en direct</span></div><span class="viz-clock" aria-live="off">t = 0,00 s</span></div>
+<div class="viz-stage">{{ring:5}}</div>
+<div class="logs" aria-label="Le journal de chaque nœud">{{logrows:5}}</div>
+<div class="feed" aria-live="polite"><time>0,00 s</time><span>Élection du premier leader…</span></div>
+<div class="viz-controls">
+<p class="hint">Cliquez un nœud pour l’arrêter ou l’isoler.</p>
+<button class="btn btn-primary" type="button" data-act="stop">Arrêter le leader</button>
+<button class="btn btn-ghost" type="button" data-act="isolate" hidden>Isoler</button>
+<button class="btn btn-ghost" type="button" data-act="heal" disabled>Réparer le réseau</button>
+</div>
+<div class="viz-controls">
+<span class="seg" role="group" aria-label="Vitesse"><button type="button" data-speed="0.02" aria-pressed="false">×0,02</button><button type="button" data-speed="0.1" aria-pressed="true">×0,1</button><button type="button" data-speed="0.5" aria-pressed="false">×0,5</button></span>
+<button class="btn btn-ghost" type="button" data-act="playpause" aria-pressed="false">Lecture</button>
+<button class="btn btn-ghost" type="button" data-act="check">Vérifier l’historique</button>
+<span class="viz-check" aria-live="polite"></span>
+</div>
+</div>
+<p class="viz-note">Rechargez la page pour repartir d’un cluster neuf.</p>
+</aside>
+</div>
+</section>

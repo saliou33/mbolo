@@ -353,6 +353,36 @@ code.sha { font-size: 11.5px; color: var(--muted); background: none; border: 0; 
 .prose li + li { margin-top: 6px; }
 @media (max-width: 900px) { .docs .wrap { grid-template-columns: minmax(0, 1fr); gap: 24px; } .toc { position: static; display: flex; flex-wrap: wrap; } }
 
+/* ---- learn page: lesson on the left, live cluster pinned on the right ---- */
+.learn { padding: 64px 0 var(--section); }
+.learn .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 480px); gap: 56px; align-items: start; }
+.learn .wrap > * { min-width: 0; }
+.learn-viz { position: sticky; top: 88px; }
+.learn-viz .viz-note { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.learn .prose { max-width: 680px; }
+.learn .prose h2 { margin-top: 64px; }
+.learn details { margin-top: 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
+.learn details > summary { list-style: none; cursor: pointer; padding: 14px 44px 14px 16px; position: relative; color: var(--ink); line-height: 1.45; }
+.learn details > summary::-webkit-details-marker { display: none; }
+.learn details > summary::after { content: ""; position: absolute; right: 18px; top: 20px; width: 8px; height: 8px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform 0.15s ease-out; }
+.learn details[open] > summary::after { transform: rotate(-135deg); top: 23px; }
+.learn details > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r); }
+.learn details > :not(summary) { padding: 0 16px; }
+.learn details > :last-child { padding-bottom: 16px; }
+.learn details > p:first-of-type { margin-top: 0; border-top: 1px solid var(--line); padding-top: 14px; }
+.learn details.predict > summary strong { color: var(--brand-deep); font-weight: 600; }
+.learn details.ex .lvl { display: inline-block; min-width: 3.2em; color: var(--brand-deep); font-size: 13px; letter-spacing: 1px; }
+.learn .try, .learn .wrong, .learn .explain { margin-top: 16px; padding: 14px 16px; border-radius: var(--r); background: var(--sunk); }
+.learn .try { border-left: 3px solid var(--ok); }
+.learn .wrong { border-left: 3px solid var(--down); }
+.learn .explain { margin-top: 32px; border-left: 3px solid var(--brand); }
+.learn .try h3, .learn .wrong h3, .learn .explain h3 { margin: 0; font-size: 14px; text-transform: none; color: var(--ink); }
+.learn .try p, .learn .wrong p, .learn .explain p { margin-top: 4px; }
+@media (max-width: 1020px) {
+  .learn .wrap { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .learn-viz { position: static; order: -1; }
+}
+
 /* ---- footer ----------------------------------------------------------- */
 .foot { border-top: 1px solid var(--line); padding: 32px 0 calc(32px + env(safe-area-inset-bottom)); font-size: 14px; color: var(--muted); }
 .foot .wrap { display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; }
@@ -393,3 +423,4 @@ code.sha { font-size: 11.5px; color: var(--muted); background: none; border: 0; 
 .nw { white-space: nowrap; }
 .prose p code, .prose li code { white-space: normal; overflow-wrap: anywhere; }
 .docs .wrap > * { min-width: 0; }
+.docs-band .ctas { display: flex; flex-wrap: wrap; gap: 12px; }

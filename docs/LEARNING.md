@@ -4,7 +4,17 @@ This is the walk-through behind Mbolo, in the order things matter when you
 build one. Each section ends with where to look in the code. Numbers quoted
 here come from `bench/results/` (render them with `scripts/render_tables.py`).
 
+**How to use these notes.** Each section opens with a question. Try to answer
+it before reading on; write your guess down. The folded blocks are
+predictions and exercises: guess first, then open. Most sections have a
+"Try it" you can run with `mbolo-sim` or a local cluster. The interactive
+version of sections 2, 3 and 9, with a live cluster to break, is at
+https://mbolo.zaleo.dev/en/learn/ (French: https://mbolo.zaleo.dev/apprendre/).
+
 ## 1. Why consensus is hard
+
+> **Question.** If a node stops answering, should the others wait for it or go on without it? Pick one and find the case where your choice breaks.
+
 
 Several machines must agree on one sequence of commands, while any of them
 may crash and the network may lose, delay, duplicate or reorder messages.
@@ -30,7 +40,15 @@ timeout, heartbeat, lease) is there for liveness, with one exception: leader
 leases (section 8) put a timing assumption into safety, which is why they are
 the risky read path.
 
+<details><summary>Answer to the opening question</summary>
+
+Both choices break. Wait, and a crashed node stalls you forever (no liveness). Go on, and a slow node that was still alive may have decided differently (no safety). Raft goes on with a majority and makes sure a minority can never decide anything, which is why it needs timing only for progress.
+</details>
+
 ## 2. Raft in one page, rule by rule
+
+> **Question.** A candidate wins a majority of votes. How can we be sure it already holds every committed entry, when nobody checked its log against the leader's?
+
 
 Raft elects a leader, the leader appends client commands to its log and
 replicates them, and an entry is committed once a majority stores it.
@@ -101,7 +119,36 @@ both drivers) is: fsync the persist actions, then send. The `fsync-lies`
 mutation (the disk drops the last batch it said was synced) broke leader
 completeness in 2.7% of seeds.
 
+**Common wrong idea.** "An entry stored on a majority is committed." Only for
+entries of the leader's current term; figure 8 shows an older one being
+overwritten.
+
+**Try it.** Predict how many of 200 seeds fail with the up-to-date check
+removed, then run:
+
+```sh
+cargo run --release --bin mbolo-sim -- --seeds 0..200 --bug skip-log-check --threads 4
+```
+
+<details><summary>What you should see</summary>
+
+Around 55 to 60% of seeds fail (119 of 200 on the dev laptop), almost all on
+leader completeness. Replay one with the printed `--trace` command and find
+the vote that should have been refused.
+</details>
+
+<details><summary>Check yourself: why must the vote be fsynced before the reply leaves?</summary>
+
+A node that votes, crashes and restarts without the vote can vote again in
+the same term for another candidate: two leaders in one term. That is the
+`forget-vote` mutation, caught in 1 seed of 432 because it needs a crash at
+exactly that moment.
+</details>
+
 ## 3. Engineering choices in the core
+
+> **Question.** Why would you write a consensus core that cannot read the clock, open a socket or touch the disk?
+
 
 **Pure state machine.** `Node` has no clock, socket or disk. Inputs:
 `tick()`, `step(msg)`, `propose()`, `read_index()`. Output: an `Output` with
@@ -139,6 +186,9 @@ skipping pre-vote and the leader-stickiness check.
 
 ## 4. Linearizability vs serializability
 
+> **Question.** A write returns OK at 10:00:00. A read starts at 10:00:01 on another node and returns the old value. Which guarantee is broken, and which one is not?
+
+
 Both are "it looks like one copy", but about different things.
 
 - **Serializability** is about transactions over many objects: the result
@@ -173,7 +223,24 @@ already explored, which turns an exponential search into something that
 checks thousands of operations in milliseconds. Keys are independent
 registers, so the history is split per key first.
 
+<details><summary>Answer to the opening question</summary>
+
+Linearizability is broken: the read began after the write returned, so it
+must see it. Serializability alone would allow it, because it only asks for
+some serial order, not one that respects real time.
+</details>
+
+<details><summary>Check yourself: a client's `cas` times out. Is it safe to resend?</summary>
+
+Only with the same `(client_id, seq)`. The session table then returns the
+stored result instead of applying it again. Resending as a new command could
+apply the compare-and-set twice.
+</details>
+
 ## 5. Why deterministic simulation finds bugs normal tests miss
+
+> **Question.** A test suite of 30,000 runs passes with zero failures. What does that prove about the code, and what would you do to find out?
+
 
 Distributed bugs need a particular interleaving: this message delayed past
 that election, this node crashing between two writes. On real machines those
@@ -217,6 +284,24 @@ real stale read found by the linearizability checker. `commit-old-term` was
 never caught in 20,000 seeds: the no-op hides it (section 2). Random search
 covers the common shape of failures well and rare corners poorly; targeted
 scenarios or a model checker (TLA+/TLC) are the next step.
+
+**Common wrong idea.** "Zero failures means no bugs." It means no bugs *this
+search can see*. Mutation testing measures what it can see; figure 8 is the
+counter-example.
+
+**Try it.** Pick a mutation, guess its catch rate from what you know of the
+rule it breaks, then check:
+
+```sh
+cargo run --release --bin mbolo-sim -- --seeds 0..2000 --bug read-without-quorum --stop-on-failure
+```
+
+<details><summary>What you should see</summary>
+
+It stops at seed 19 with a linearizability violation: a deposed leader on the
+minority side served a stale read. The full sweep catches it in 66 of 2,000
+seeds.
+</details>
 
 ## 6. Bugs found in my code
 
@@ -263,6 +348,9 @@ requests after faults stop) or someone looking at a real system.
 
 ## 7. fsync and durability
 
+> **Question.** `kill -9` a node right after `write()` returns. Is the data lost? And if you pull the power instead?
+
+
 `write()` puts bytes in the OS page cache. A process crash (kill -9) does not
 lose them; a power loss or kernel crash does. `fsync`/`fdatasync` returns only
 once the device has the data. Raft's safety argument assumes that what a node
@@ -296,6 +384,21 @@ What is *not* done: the thesis (§10.2.1) lets the leader write to its own
 disk in parallel with replicating, and a separate fsync thread would stop the
 event loop from blocking. Both would cut latency under load.
 
+<details><summary>Answer to the opening question</summary>
+
+`kill -9`: no, the bytes are in the page cache and the kernel writes them
+later. Power loss: yes, unless `fsync` returned first. That is also why the
+Jepsen-style harness (kill -9 on one machine) cannot test fsync, and the
+simulator's torn crashes and `fsync-lies` mutation do instead.
+</details>
+
+<details><summary>Check yourself: why does turning batching off make 5 nodes with 64 clients complete nothing?</summary>
+
+One fsync per event makes the queue grow faster than it drains. Heartbeats
+wait behind client writes, followers time out, leadership churns, and no
+leader lives long enough to commit (README throughput table, 5-node rows).
+</details>
+
 ## 8. Snapshots and log compaction
 
 The log grows forever unless the state machine is snapshotted. Every N
@@ -310,6 +413,9 @@ constantly; the process test (`tests/cluster.rs`) checks a killed leader
 restarts from snapshot + WAL and catches up.
 
 ## 9. Read paths
+
+> **Question.** The leader has every committed write applied in memory. Why can't it just answer a `get` from there?
+
 
 Reads are where "linearizable" is easiest to lose. A leader can't simply
 answer from its state: it may have been deposed by a partition without
@@ -339,7 +445,17 @@ was caught by the linearizability checker in 3.3% of seeds: stale reads
 from a deposed leader on the minority side of a partition. Measured cost on
 3 local nodes is in the README's read-path table.
 
+<details><summary>Check yourself: why must the ReadIndex heartbeat round be sent *after* the read arrived?</summary>
+
+The acks must prove the node was still leader at some instant after the read
+began. Acks to a heartbeat sent earlier only prove it was leader before, and
+a new leader could have committed a write in between.
+</details>
+
 ## 10. Membership changes
+
+> **Question.** Going from {1,2,3} to {1,2,3,4,5} in one step: find two majorities, one per configuration, that share no node.
+
 
 Adding or removing servers is dangerous because, during the switch, some
 nodes use the old configuration and some the new. If both could form a
@@ -376,6 +492,14 @@ and a Jepsen run with a membership nemesis. The `unsafe-conf-change`
 mutation (drop both rules above) is in the mutation table; see section 5
 for what random search can and cannot find.
 
+<details><summary>Answer to the opening question</summary>
+
+A majority of {1,2,3} needs two nodes: {1,2}. A majority of {1,2,3,4,5}
+needs three: {3,4,5}. They share nothing, so
+both sides could elect a leader in the same term. Adding one node at a time
+makes every pair of majorities overlap.
+</details>
+
 ## 11. What I would do next
 
 - Joint consensus, and a learner (non-voting catch-up) phase before a new
@@ -387,3 +511,18 @@ for what random search can and cannot find.
   votes").
 - Exercising the Jepsen harness with a deliberately broken node build, the
   way the simulator's mutations do.
+
+## Explain it back
+
+Without looking, explain to a colleague in five sentences how Mbolo can lose
+the leader, a network link and a disk write at once and still return only
+linearizable answers. Name the rule that covers each failure. If one is
+missing, reread its section.
+
+## Read next
+
+- The Raft paper, extended version: https://raft.github.io/raft.pdf (figure 2 is the checklist).
+- Ongaro's thesis, chapters 3, 4, 6 and 9: https://github.com/ongardie/dissertation
+- Jepsen on linearizability: https://jepsen.io/consistency/models/linearizable
+- Will Wilson, "Testing distributed systems w/ deterministic simulation" (FoundationDB, Strange Loop 2014).
+- In this repo: `src/raft/tests.rs` reads as an executable version of section 2.

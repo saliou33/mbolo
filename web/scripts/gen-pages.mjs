@@ -10,24 +10,26 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SITE = "https://mbolo.zaleo.dev";
 
 const ROUTES = {
-  fr: { home: "/", docs: "/docs/", credits: "/credits/" },
-  en: { home: "/en/", docs: "/en/docs/", credits: "/en/credits/" },
+  fr: { home: "/", learn: "/apprendre/", docs: "/docs/", credits: "/credits/" },
+  en: { home: "/en/", learn: "/en/learn/", docs: "/en/docs/", credits: "/en/credits/" },
 };
 const META = {
   fr: {
     home: ["Mbolo · une base de données clé-valeur répliquée, en Rust", "Mbolo réplique vos données sur 3 ou 5 nœuds avec Raft. Testé par 30 000 simulations déterministes et des runs façon Jepsen. Voyez le vrai cluster tourner dans votre navigateur."],
+    learn: ["Comprendre Raft en le cassant · Mbolo", "Une leçon interactive sur Raft : majorité, élections, partitions, validation et lectures, à tester sur un vrai cluster qui tourne dans votre navigateur."],
     docs: ["Documentation · Mbolo", "Installer Mbolo, lancer un cluster, les commandes de mbolo-cli, les options de mbolo-node et du simulateur."],
     credits: ["Crédits · Mbolo", "Les polices, articles et logiciels utilisés par Mbolo."],
   },
   en: {
     home: ["Mbolo · a replicated key-value store in Rust", "Mbolo replicates your data across 3 or 5 nodes with Raft. Tested by 30,000 deterministic simulations and Jepsen-style runs. Watch the real cluster run in your browser."],
+    learn: ["Learn Raft by breaking it · Mbolo", "A hands-on Raft lesson: majorities, elections, partitions, commitment and reads, tested on a real cluster running in your browser."],
     docs: ["Documentation · Mbolo", "Install Mbolo, start a cluster, mbolo-cli commands, mbolo-node and simulator options."],
     credits: ["Credits · Mbolo", "The fonts, papers and software Mbolo uses."],
   },
 };
 const NAV = {
-  fr: { start: "Démarrer", tests: "Tests", perf: "Performances", docs: "Docs", dl: "Télécharger", other: "EN", otherLabel: "English", theme: "Thème", skip: "Aller au contenu" },
-  en: { start: "Quick start", tests: "Testing", perf: "Benchmarks", docs: "Docs", dl: "Download", other: "FR", otherLabel: "Français", theme: "Theme", skip: "Skip to content" },
+  fr: { start: "Démarrer", tests: "Tests", perf: "Performances", learn: "Comprendre", docs: "Docs", dl: "Télécharger", other: "EN", otherLabel: "English", theme: "Thème", skip: "Aller au contenu" },
+  en: { start: "Quick start", tests: "Testing", perf: "Benchmarks", learn: "Learn", docs: "Docs", dl: "Download", other: "FR", otherLabel: "Français", theme: "Theme", skip: "Skip to content" },
 };
 
 // The mark: five nodes in a ring, one of them leading (yellow).
@@ -95,8 +97,8 @@ const theme = `<script>try{var m=localStorage.getItem("mbolo:theme");if(m==="lig
 const foot = (lang, alt) => {
   const r = ROUTES[lang];
   return lang === "fr"
-    ? `<footer class="foot"><div class="wrap"><span>Mbolo ${release.version}, un projet <a href="https://apps.zaleo.dev">Zaleo</a> · <a href="mailto:hello@zaleo.dev">hello@zaleo.dev</a> · licence MIT</span><nav><a href="${r.docs}">Docs</a><a href="/install.sh">install.sh</a><a href="${r.credits}">Crédits</a><a href="${alt}" hreflang="en">English</a></nav></div></footer>`
-    : `<footer class="foot"><div class="wrap"><span>Mbolo ${release.version}, a <a href="https://apps.zaleo.dev">Zaleo</a> project · <a href="mailto:hello@zaleo.dev">hello@zaleo.dev</a> · MIT licence</span><nav><a href="${r.docs}">Docs</a><a href="/install.sh">install.sh</a><a href="${r.credits}">Credits</a><a href="${alt}" hreflang="fr">Français</a></nav></div></footer>`;
+    ? `<footer class="foot"><div class="wrap"><span>Mbolo ${release.version}, un projet <a href="https://apps.zaleo.dev">Zaleo</a> · <a href="mailto:hello@zaleo.dev">hello@zaleo.dev</a> · licence MIT</span><nav><a href="${r.learn}">Comprendre Raft</a><a href="${r.docs}">Docs</a><a href="/install.sh">install.sh</a><a href="${r.credits}">Crédits</a><a href="${alt}" hreflang="en">English</a></nav></div></footer>`
+    : `<footer class="foot"><div class="wrap"><span>Mbolo ${release.version}, a <a href="https://apps.zaleo.dev">Zaleo</a> project · <a href="mailto:hello@zaleo.dev">hello@zaleo.dev</a> · MIT licence</span><nav><a href="${r.learn}">Learn Raft</a><a href="${r.docs}">Docs</a><a href="/install.sh">install.sh</a><a href="${r.credits}">Credits</a><a href="${alt}" hreflang="fr">Français</a></nav></div></footer>`;
 };
 
 // Still frame of the visualizer, shown before the WASM simulator loads (and
@@ -172,7 +174,7 @@ ${theme}
 <a class="skip" href="#main">${nv.skip}</a>
 <header class="nav"><div class="wrap">
 <a class="brand" href="${home}" aria-label="Mbolo">${mark}<span>mbolo</span></a>
-<nav class="nav-links" aria-label="Sections"><a href="${home}#demarrer">${nv.start}</a><a href="${home}#tests">${nv.tests}</a><a href="${home}#perf">${nv.perf}</a><a href="${ROUTES[lang].docs}"${cur("docs")}>${nv.docs}</a></nav>
+<nav class="nav-links" aria-label="Sections"><a href="${home}#demarrer">${nv.start}</a><a href="${home}#tests">${nv.tests}</a><a href="${home}#perf">${nv.perf}</a><a href="${ROUTES[lang].learn}"${cur("learn")}>${nv.learn}</a><a href="${ROUTES[lang].docs}"${cur("docs")}>${nv.docs}</a></nav>
 <div class="nav-tools"><a class="chip-btn" href="${alt}" hreflang="${other}" aria-label="${nv.otherLabel}">${nv.other}</a><button class="chip-btn" id="theme-btn" type="button" aria-label="${nv.theme}"></button><a class="btn btn-sm btn-primary nav-dl" href="${home}#telecharger">${nv.dl}</a></div>
 </div></header>
 <main id="main">

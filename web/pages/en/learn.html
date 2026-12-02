@@ -1,0 +1,92 @@
+<section class="learn">
+<div class="wrap">
+<article class="prose">
+<h1>Learn Raft by breaking it</h1>
+<p class="lede">Five machines. Any of them can crash, any message can get lost. How do they agree on the order of writes, with no boss that is allowed to fail?</p>
+<p>You probably can’t answer that yet. By the end of this page you should, because you will have broken the cluster on the right yourself. It runs Mbolo’s real Raft code, not an animation. Before each answer, make a guess. Wrong guesses are where the learning happens.</p>
+
+<h2 id="majority">1. The majority rule</h2>
+<p>A write counts as done once a majority of nodes stores it. With five nodes, that is three.</p>
+<details class="predict"><summary><strong>Predict.</strong> Stop three of the five nodes. Do writes continue on the other two?</summary>
+<p>No. Two nodes are not a majority, so neither can be elected and nothing commits. The <code>ops</code> counter freezes. Restart one node: three are up again, a leader appears within a second or two of simulated time, and writes resume.</p>
+<p>Why a majority and not “whoever is still up”? Any two majorities of the same five nodes share at least one node. That shared node is what carries every committed write into the next leader’s term.</p>
+</details>
+<div class="try"><h3>Try it</h3><p>Click a node, press <em>Stop</em>, and repeat for two more. Watch the survivors switch to <em>pre-vote</em> and the counter stop. Then select a stopped node and press <em>Restart</em>.</p></div>
+<div class="wrong"><h3>Common wrong idea</h3><p>“More nodes means more failures tolerated.” Four nodes need three for a majority, so they survive one failure, the same as three nodes. Clusters have odd sizes for this reason.</p></div>
+
+<h2 id="election">2. Elections and terms</h2>
+<p>Followers expect a heartbeat from the leader every 30&nbsp;ms. If none comes for 150 to 300&nbsp;ms (each node draws its own random timeout), a follower stands for election in a new <em>term</em>.</p>
+<details class="predict"><summary><strong>Predict.</strong> Stop the leader. Roughly how long until a new one, and what happens to the term number?</summary>
+<p>Around 150 to 300&nbsp;ms of simulated time, the timeout of the first follower to give up. The term goes up by exactly one. If it went up by two, two followers timed out together, split the vote, and tried again: that is why the timeouts are random.</p>
+</details>
+<details class="predict"><summary><strong>Predict.</strong> Does the follower with the fastest clock always win?</summary>
+<p>No. A node only votes for a candidate whose log is at least as up to date as its own. A fast node with a stale log collects refusals. This rule is what guarantees the winner already holds every committed entry. Mbolo’s tests remove it on purpose (<code>--bug skip-log-check</code>): committed data then goes missing in more than half the simulated runs.</p>
+</details>
+<div class="try"><h3>Try it</h3><p>Press <em>Stop the leader</em> at speed ×0.02 and follow the vote requests as they fly. Note the term above each node before and after.</p></div>
+
+<h2 id="partition">3. A leader cut off from the rest</h2>
+<details class="predict"><summary><strong>Predict.</strong> Isolate the leader. It never crashed. Does it keep accepting writes?</summary>
+<p>It can append them to its own log, but it can never commit them: no majority hears it. After one election timeout without acks, it steps down on its own (check-quorum). Meanwhile the four others elect a leader in the next term and carry on. When you heal the network, the old leader sees the higher term, becomes a follower and its uncommitted entries are overwritten.</p>
+</details>
+<details class="predict"><summary><strong>Predict.</strong> Now isolate a follower for a few seconds, then heal. Will its return disturb the leader?</summary>
+<p>Not here. An isolated node first asks “would you vote for me?” without raising its term (pre-vote). Nobody answers, so its term stays put, and it rejoins quietly. Without pre-vote it would raise its term at every timeout and, on its return, force the healthy leader to step down.</p>
+</details>
+<div class="wrong"><h3>Common wrong idea</h3><p>“A leader knows when it has been replaced.” It can’t: from inside a partition, silence looks the same as slowness. Safety never relies on the old leader noticing. Only a majority can commit, and there is only one majority.</p></div>
+
+<h2 id="commit">4. Stored on a majority is not yet committed</h2>
+<p>In the log rows, dashed squares are entries not committed yet. Colours are terms.</p>
+<details class="predict"><summary><strong>Predict.</strong> An entry from term 2 sits on three of five nodes. A leader of term 3 is elected. Can that entry still be erased?</summary>
+<p>Yes. This is figure&nbsp;8 of the Raft paper. A leader only counts replicas for entries of its own term; older entries become committed indirectly, when a newer one commits on top of them. That is why every new leader immediately appends an empty entry (a no-op) in its own term.</p>
+</details>
+<p>Honest note: Mbolo’s random simulator never catches a bug that breaks this rule, in 20,000 runs. The no-op hides it. A unit test pins the rule instead.</p>
+
+<h2 id="reads">5. Reads are the easy place to cheat</h2>
+<details class="predict"><summary><strong>Predict.</strong> Can the leader answer a <code>get</code> straight from memory?</summary>
+<p>Not safely. It may have been replaced a moment ago without knowing (section&nbsp;3) and return a stale value. Mbolo offers three ways to prove a read is current:</p>
+<ul>
+<li><strong>Through the log</strong>: the read is written like a write. Safe, slowest ({{stat:r_log}} reads/s).</li>
+<li><strong>ReadIndex</strong>: one heartbeat round confirms leadership, no disk ({{stat:r_ri}}/s). The cluster on this page uses it.</li>
+<li><strong>Lease</strong>: no round trip at all ({{stat:r_lease}}/s), as long as clocks don’t drift too far.</li>
+</ul>
+</details>
+<div class="try"><h3>Try it</h3><p>Break things for a while, heal, then press <em>Check the history</em>. Every read and write the two clients made is checked: did each one take effect at a single instant between its call and its reply?</p></div>
+
+<h2 id="check">Check yourself</h2>
+<details class="ex"><summary><span class="lvl">★</span> Why does a cluster of 4 tolerate only one failure?</summary><p>A majority of 4 is 3. Lose two nodes and only two remain, which is not a majority. Odd sizes give the most tolerance per node.</p></details>
+<details class="ex"><summary><span class="lvl">★★</span> A <code>put</code> times out on the client. Is it safe to send it again?</summary><p>Only if the retry is recognisable. Mbolo’s client resends with the same sequence number; each node keeps the last number and result per client, so a duplicate returns the stored result instead of applying twice. A naive retry of a <code>cas</code> could apply twice.</p></details>
+<details class="ex"><summary><span class="lvl">★★</span> A node votes in term 5, then crashes before saving its vote to disk. What can go wrong?</summary><p>After restarting it has forgotten the vote and may vote again in term 5, for another candidate. Two leaders in one term. This is why the vote is fsynced before the reply leaves. Mbolo’s tests inject this bug as <code>forget-vote</code>; it needs a crash at exactly the wrong moment, so it is caught in about one run in 400.</p></details>
+<details class="ex"><summary><span class="lvl">★★★</span> Install Mbolo, then run <code>mbolo-sim --seeds 0..200 --bug skip-log-check</code>. Guess first: how many of the 200 runs fail, and which check catches them?</summary><p>Around half to 60% fail (119 of 200 on our machine), almost all on <em>leader completeness</em>: a leader was elected without an entry that was already committed. Replay one with the printed <code>--trace</code> command and find the vote that should have been refused.</p></details>
+
+<div class="explain"><h3>Explain it back</h3><p>In three sentences, to a colleague: why can two leaders exist at the same moment, yet never both commit? If you need the word “clock”, reread section&nbsp;3.</p></div>
+
+<h2 id="next">Read next</h2>
+<ul>
+<li><a href="{{route:docs}}">The docs</a>: run a real three-node cluster and kill it with <code>kill -9</code>.</li>
+<li><a href="{{route:home}}#tests">Replay a test seed</a>: the same run as <code>mbolo-sim --seed 18</code>, with its faults listed.</li>
+<li><a href="https://raft.github.io/raft.pdf">The Raft paper</a> (Ongaro and Ousterhout). Figure&nbsp;2 is the checklist this code follows.</li>
+<li><a href="https://jepsen.io/consistency/models/linearizable">Linearizability, by Jepsen</a>: what <em>Check the history</em> verifies.</li>
+</ul>
+</article>
+<aside class="learn-viz" aria-label="Live cluster">
+<div class="viz" data-viz="play">
+<div class="viz-head"><div class="viz-title"><span class="dot" aria-hidden="true"></span><span>5-node cluster, live</span></div><span class="viz-clock" aria-live="off">t = 0.00 s</span></div>
+<div class="viz-stage">{{ring:5}}</div>
+<div class="logs" aria-label="Each node’s log">{{logrows:5}}</div>
+<div class="feed" aria-live="polite"><time>0.00 s</time><span>Electing the first leader…</span></div>
+<div class="viz-controls">
+<p class="hint">Click a node to stop or isolate it.</p>
+<button class="btn btn-primary" type="button" data-act="stop">Stop the leader</button>
+<button class="btn btn-ghost" type="button" data-act="isolate" hidden>Isolate</button>
+<button class="btn btn-ghost" type="button" data-act="heal" disabled>Heal the network</button>
+</div>
+<div class="viz-controls">
+<span class="seg" role="group" aria-label="Speed"><button type="button" data-speed="0.02" aria-pressed="false">×0.02</button><button type="button" data-speed="0.1" aria-pressed="true">×0.1</button><button type="button" data-speed="0.5" aria-pressed="false">×0.5</button></span>
+<button class="btn btn-ghost" type="button" data-act="playpause" aria-pressed="false">Play</button>
+<button class="btn btn-ghost" type="button" data-act="check">Check the history</button>
+<span class="viz-check" aria-live="polite"></span>
+</div>
+</div>
+<p class="viz-note">Reload the page to start a fresh cluster.</p>
+</aside>
+</div>
+</section>

@@ -37,9 +37,18 @@ The script checks the archive's SHA-256 and installs `mbolo-node`, `mbolo-cli`
 and `mbolo-sim` to `~/.local/bin`. Product page, docs and a live visualizer:
 https://mbolo.zaleo.dev.
 
-The teaching companion is [docs/LEARNING.md](docs/LEARNING.md): why each
-Raft rule exists, how the checker and simulator work, and the bugs the
-simulator found in this code.
+## Start here
+
+- **See it**: https://mbolo.zaleo.dev runs the real simulator in WebAssembly.
+- **Learn Raft by breaking it**: https://mbolo.zaleo.dev/en/learn/
+  (French: /apprendre/) is a hands-on lesson with a live 5-node cluster,
+  predictions to make before each answer, and graded exercises.
+- **Go deeper**: [docs/LEARNING.md](docs/LEARNING.md) explains why each Raft
+  rule exists, how the checker and simulator work, and the bugs the simulator
+  found in this code, with questions and runnable experiments per section.
+- **Verify it yourself**: `cargo test --release`, then
+  `cargo run --release --bin mbolo-sim -- --seeds 0..200 --threads 4` should
+  print `failed: 0`; add `--bug skip-log-check` and most seeds should fail.
 
 ## Architecture
 
