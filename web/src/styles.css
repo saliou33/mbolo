@@ -351,7 +351,9 @@ code.sha { font-size: 11.5px; color: var(--muted); background: none; border: 0; 
 .prose table td:first-child code, .prose table th code { white-space: nowrap; }
 .prose ul { margin: 14px 0 0; padding-left: 20px; color: var(--ink-2); }
 .prose li + li { margin-top: 6px; }
-@media (max-width: 900px) { .docs .wrap { grid-template-columns: minmax(0, 1fr); gap: 24px; } .toc { position: static; display: flex; flex-wrap: wrap; } }
+@media (max-width: 900px) { .docs .wrap { grid-template-columns: minmax(0, 1fr); gap: 24px; } .toc { position: static; display: flex; overflow-x: auto; scrollbar-width: none; margin-inline: calc(50% - 50vw); padding-inline: calc(50vw - 50%); border-bottom: 1px solid var(--line); } .toc::-webkit-scrollbar { display: none; } .toc a { flex: none; min-height: 44px; display: inline-flex; align-items: center; } .toc a:first-child { padding-left: 0; } }
+@media (max-width: 900px) { .docs { padding-top: 12px; } }
+@media (max-width: 560px) { .docs .term pre { white-space: pre-wrap; overflow-wrap: anywhere; } }
 
 /* ---- learn page: lesson on the left, live cluster pinned on the right ---- */
 .learn { padding: 64px 0 var(--section); }
