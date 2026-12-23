@@ -54,7 +54,9 @@ if (rv.length && "IntersectionObserver" in window) {
 // ---- visualizers: load the WASM simulator after first paint, when near view
 const vizEls = document.querySelectorAll<HTMLElement>("[data-viz]");
 if (vizEls.length) {
-  const go = (el: HTMLElement) => import("./viz").then((m) => m.mount(el));
+  const go = (el: HTMLElement) => el.dataset.viz === "story"
+    ? import("./story").then((m) => new m.Story(el).init()).catch((err) => console.error(err))
+    : import("./viz").then((m) => m.mount(el));
   const idle = (fn: () => void) => ("requestIdleCallback" in window ? (window as any).requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 300));
   const io = new IntersectionObserver((es) => es.forEach((e) => {
     if (e.isIntersecting) { io.unobserve(e.target); idle(() => go(e.target as HTMLElement)); }

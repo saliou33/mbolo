@@ -63,6 +63,10 @@ pub struct SimConfig {
     /// ([`Sim::take_records`]). Recording never touches the PRNG, so a
     /// recorded run is the same run as an unrecorded one.
     pub record: bool,
+    /// Clients stay idle until [`Sim::client_put`] is called (the page's
+    /// step-by-step demo); with `record`, client messages are recorded too,
+    /// the client being node 0. Off in every test run.
+    pub manual_clients: bool,
 }
 
 impl SimConfig {
@@ -94,6 +98,7 @@ impl SimConfig {
             trace: false,
             nemesis: true,
             record: false,
+            manual_clients: false,
         }
     }
 }
@@ -431,7 +436,12 @@ impl Sim {
             let t = sim.nodes[&id].tick_us;
             sim.schedule(t, Ev::Tick(id, 0));
         }
-        for c in 0..sim.cfg.clients {
+        let auto = if sim.cfg.manual_clients {
+            0
+        } else {
+            sim.cfg.clients
+        };
+        for c in 0..auto {
             let d = sim.rng.range(300 * MS, 600 * MS);
             sim.schedule(d, Ev::ClientNext { client: c });
         }
@@ -545,6 +555,9 @@ impl Sim {
             }
             Ev::ClientReq { node, rid, cmd } => {
                 let Some(srv) = self.nodes.get_mut(&node).unwrap().server.as_mut() else {
+                    if self.cfg.manual_clients {
+                        self.record_lost(0, node);
+                    }
                     return;
                 };
                 let mut out = ServerOutput::default();
@@ -687,6 +700,7 @@ impl Sim {
                 continue;
             }
             let lat = self.rng.range(self.cfg.latency.0, self.cfg.latency.1);
+            self.record_client_msg(id, 0, "client-resp", lat);
             self.schedule(lat, Ev::ClientResp { rid, resp });
         }
     }
@@ -1017,9 +1031,14 @@ impl Sim {
                 to: format!("c{client}-{}", c.seq),
             }
         };
+        self.issue(client, op);
+    }
+
+    /// Record `op` in the history as the client's next operation and send it.
+    fn issue(&mut self, client: usize, op: Op) {
         let cmd = Command {
             client: client as u64 + 1,
-            seq: c.seq,
+            seq: self.clients[client].seq,
             op: op.clone(),
         };
         self.history.push(HistOp {
@@ -1044,6 +1063,7 @@ impl Sim {
         let node = c.target;
         self.rid_owner.insert(rid, client);
         let lat = self.rng.range(self.cfg.latency.0, self.cfg.latency.1);
+        self.record_client_msg(0, node, "client-req", lat);
         self.schedule(lat, Ev::ClientReq { node, rid, cmd });
         self.schedule(300 * MS, Ev::ClientTimeout { client, rid });
     }
@@ -1091,6 +1111,9 @@ impl Sim {
                 }
                 self.stats.ops_ok += 1;
                 self.last_completion = self.now;
+                if self.cfg.manual_clients {
+                    return;
+                }
                 let d = self.rng.range(0, 20 * MS);
                 self.schedule(d, Ev::ClientNext { client });
             }
@@ -1196,6 +1219,38 @@ impl Sim {
         }
     }
 
+    fn record_client_msg(&mut self, from: NodeId, to: NodeId, kind: &'static str, lat: u64) {
+        if self.cfg.record && self.cfg.manual_clients {
+            self.recs.push(Rec::Msg {
+                from,
+                to,
+                kind,
+                n: 0,
+                sent: self.now,
+                at: self.now + lat,
+                drop: false,
+            });
+        }
+    }
+
+    /// Make client 0 write `key`, starting with the node that leads now.
+    /// Returns false while its previous operation is still pending.
+    pub fn client_put(&mut self, key: String, value: String) -> bool {
+        let leader = self.leader();
+        let Some(c) = self.clients.first_mut() else {
+            return false;
+        };
+        if c.cur.is_some() {
+            return false;
+        }
+        if let Some(id) = leader {
+            c.target = id;
+        }
+        c.seq += 1;
+        self.issue(0, Op::Put { key, value });
+        true
+    }
+
     /// Simulated time, in microseconds.
     pub fn now(&self) -> u64 {
         self.now
@@ -1287,12 +1342,7 @@ impl Sim {
                             .iter()
                             .map(|e| (e.index, e.term, entry_label(e)))
                             .collect(),
-                        keys: (0..self.cfg.keys)
-                            .filter_map(|k| {
-                                let key = format!("k{k}");
-                                s.sm.get(&key).map(|v| (key, v))
-                            })
-                            .collect(),
+                        keys: s.sm.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
                     }
                 }
             })

@@ -22,7 +22,7 @@
 <details class="predict"><summary><strong>Predict.</strong> Does the follower with the fastest clock always win?</summary>
 <p>No. A node only votes for a candidate whose log is at least as up to date as its own. A fast node with a stale log collects refusals. This rule is what guarantees the winner already holds every committed entry. Mbolo’s tests remove it on purpose (<code>--bug skip-log-check</code>): committed data then goes missing in more than half the simulated runs.</p>
 </details>
-<div class="try"><h3>Try it</h3><p>Press <em>Stop the leader</em> at speed ×0.02 and follow the vote requests as they fly. Note the term above each node before and after.</p></div>
+<div class="try"><h3>Try it</h3><p>Press <em>Stop the leader</em> and follow the vote requests as they fly. Note the term above each node before and after.</p></div>
 
 <h2 id="partition">3. A leader cut off from the rest</h2>
 <details class="predict"><summary><strong>Predict.</strong> Isolate the leader. It never crashed. Does it keep accepting writes?</summary>
@@ -80,7 +80,7 @@
 <button class="btn btn-ghost" type="button" data-act="heal" disabled>Heal the network</button>
 </div>
 <div class="viz-controls">
-<span class="seg" role="group" aria-label="Speed"><button type="button" data-speed="0.02" aria-pressed="false">×0.02</button><button type="button" data-speed="0.1" aria-pressed="true">×0.1</button><button type="button" data-speed="0.5" aria-pressed="false">×0.5</button></span>
+<span class="seg" role="group" aria-label="Speed"><button type="button" data-speed="0.02" aria-pressed="true">×0.02</button><button type="button" data-speed="0.1" aria-pressed="false">×0.1</button><button type="button" data-speed="0.5" aria-pressed="false">×0.5</button></span>
 <button class="btn btn-ghost" type="button" data-act="playpause" aria-pressed="false">Play</button>
 <button class="btn btn-ghost" type="button" data-act="check">Check the history</button>
 <span class="viz-check" aria-live="polite"></span>

@@ -1,33 +1,34 @@
 <section class="hero">
 <div class="wrap">
 <div>
-<h1>A <span class="nw">key-value</span> store that survives failures.</h1>
-<p class="lede">Mbolo replicates every write across 3 or 5 nodes with Raft. Stop a node, cut the network: the cluster keeps answering, and loses nothing.</p>
+<h1>A <span class="nw">key-value</span> database that survives failures.</h1>
+<p class="lede">Mbolo is a server you install on 3 or 5 machines. They all hold the same data. If one goes down, the others carry on.</p>
+<dl class="facts">
+<div><dt>What it’s for</dt><dd>Sharing small data between servers, such as configuration. For learning and testing, not for production.</dd></div>
+<div><dt>Where data lives</dt><dd>In memory and on disk. A write is confirmed only once it is on disk on a majority of nodes.</dd></div>
+<div><dt>And Raft?</dt><dd>It is the algorithm that keeps the copies identical. It is written here in Rust, not taken from a library.</dd></div>
+<div><dt>On this page</dt><dd>A simulation. The real server installs on your machines.</dd></div>
+<div><dt>What it is not</dt><dd>No SQL, no HTTP API, not Redis-compatible.</dd></div>
+</dl>
 <div class="term install"><pre><span class="p">$ </span>curl -fsSL https://mbolo.zaleo.dev/install.sh | sh</pre><button class="copy" type="button" data-copy="curl -fsSL https://mbolo.zaleo.dev/install.sh | sh" aria-label="Copy the install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><span>Copy</span></button></div>
 <p class="meta"><span>Linux and macOS, x86_64 and arm64</span><span>v{{stat:version}}</span><a href="/install.sh">Read the script</a></p>
 {{cargo}}
 <div class="ctas"><a class="btn btn-primary" href="#demarrer">Start in two minutes</a><a class="btn btn-ghost" href="{{route:docs}}">Documentation</a></div>
 </div>
 <div>
-<div class="viz" data-viz="play">
-<div class="viz-head"><div class="viz-title"><span class="dot" aria-hidden="true"></span><span>5-node cluster, live</span></div><span class="viz-clock" aria-live="off">t = 0.00 s</span></div>
-<div class="viz-stage">{{ring:5}}</div>
-<div class="logs" aria-label="Each node’s log">{{logrows:5}}</div>
-<div class="feed" aria-live="polite"><time>0.00 s</time><span>Electing the first leader…</span></div>
-<div class="viz-controls">
-<p class="hint">Click a node to stop or isolate it.</p>
-<button class="btn btn-primary" type="button" data-act="stop">Stop the leader</button>
-<button class="btn btn-ghost" type="button" data-act="isolate" hidden>Isolate</button>
-<button class="btn btn-ghost" type="button" data-act="heal" disabled>Heal the network</button>
-</div>
-<div class="viz-controls">
-<span class="seg" role="group" aria-label="Speed"><button type="button" data-speed="0.02" aria-pressed="false">×0.02</button><button type="button" data-speed="0.1" aria-pressed="true">×0.1</button><button type="button" data-speed="0.5" aria-pressed="false">×0.5</button></span>
-<button class="btn btn-ghost" type="button" data-act="playpause" aria-pressed="false">Play</button>
-<button class="btn btn-ghost" type="button" data-act="check">Check the history</button>
-<span class="viz-check" aria-live="polite"></span>
+<div class="viz" data-viz="story">
+<div class="viz-head"><div class="viz-title"><span class="dot" aria-hidden="true"></span><span>Simulated demo</span></div><span class="viz-clock">Step 1 of 8</span></div>
+<div class="story-bar" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="story-text"><h2>A vote picks the leader</h2><p>N1 asks the other two for their vote. They say yes, so N1 leads.</p></div>
+<div class="viz-stage">{{story}}</div>
+<p class="legend"><span><i class="unc"></i>received, not confirmed yet</span><span><i class="ok"></i>confirmed</span></p>
+<div class="viz-controls story-controls">
+<button class="btn btn-ghost" type="button" data-act="prev" disabled>Back</button>
+<button class="btn btn-primary" type="button" data-act="playpause">Play</button>
+<button class="btn btn-ghost" type="button" data-act="next">Next</button>
 </div>
 </div>
-<p class="viz-note">Not an animation: Mbolo’s Raft code, compiled to WebAssembly, runs here inside its own test simulator. Squares are log entries, coloured by term; dashed ones are not committed yet.</p>
+<p class="viz-note">This demo is not a real server. Mbolo’s Raft code runs in the page, in slow motion, with a simulated network and disks. <a href="{{route:learn}}">Break a 5-node cluster yourself</a></p>
 </div>
 </div>
 </section>

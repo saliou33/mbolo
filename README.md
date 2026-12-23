@@ -7,6 +7,12 @@ consensus code against thousands of seeded fault schedules, and a
 Jepsen-style harness that kills real processes and cuts real TCP links while
 checking that client histories are linearizable.
 
+In one line: a complete server you install on 3 or 5 machines, not only a Raft
+library. Each node keeps the whole map in memory and writes its log and
+snapshots to disk; a write is acknowledged once a majority has it on disk. It
+is a project for learning and testing, not a production database: no SQL, no
+HTTP API, no Redis protocol, no encryption or authentication between nodes.
+
 *Mbolo* is Wolof for "together, as a group" (to be checked with a native
 speaker).
 
@@ -39,7 +45,8 @@ https://mbolo.zaleo.dev.
 
 ## Start here
 
-- **See it**: https://mbolo.zaleo.dev runs the real simulator in WebAssembly.
+- **See it**: https://mbolo.zaleo.dev runs the simulator in WebAssembly (the
+  same Raft code, with a simulated network and disks).
 - **Learn Raft by breaking it**: https://mbolo.zaleo.dev/en/learn/
   (French: /apprendre/) is a hands-on lesson with a live 5-node cluster,
   predictions to make before each answer, and graded exercises.
@@ -358,7 +365,8 @@ The site at https://mbolo.zaleo.dev lives in `web/` (Vite, FR at `/`, EN at
 - **Visualizer.** `web/viz` is a tiny cdylib that depends on this crate
   without its network layer (`default-features = false`; tokio sits behind the
   `net` feature) and exposes the simulator to the page through a plain C ABI
-  (JSON out). The page runs the real `Sim`: a 5-node playground where the
+  (JSON out). The page runs the real `Sim`: on the home page an 8-step demo
+  (3 nodes, `web/src/story.ts`) and on the lesson page a 5-node playground where the
   visitor crashes, isolates and heals nodes and checks the history for
   linearizability, and a seed replay that runs `SimConfig::new(seed)` exactly
   as `mbolo-sim --seed N` does and shows the same fingerprint. Recording

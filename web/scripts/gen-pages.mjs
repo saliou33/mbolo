@@ -15,14 +15,14 @@ const ROUTES = {
 };
 const META = {
   fr: {
-    home: ["Mbolo · une base de données clé-valeur répliquée, en Rust", "Mbolo réplique vos données sur 3 ou 5 nœuds avec Raft. Testé par 30 000 simulations déterministes et des runs façon Jepsen. Voyez le vrai cluster tourner dans votre navigateur."],
-    learn: ["Comprendre Raft en le cassant · Mbolo", "Une leçon interactive sur Raft : majorité, élections, partitions, validation et lectures, à tester sur un vrai cluster qui tourne dans votre navigateur."],
+    home: ["Mbolo · une base de données clé-valeur répliquée, en Rust", "Mbolo réplique vos données sur 3 ou 5 nœuds avec Raft. Testé par 30 000 simulations déterministes et des runs façon Jepsen. Les données sont gardées en mémoire et sur le disque. Démo simulée dans votre navigateur."],
+    learn: ["Comprendre Raft en le cassant · Mbolo", "Une leçon interactive sur Raft : majorité, élections, partitions, validation et lectures, à tester sur un cluster simulé dans votre navigateur."],
     docs: ["Documentation · Mbolo", "Installer Mbolo, lancer un cluster, les commandes de mbolo-cli, les options de mbolo-node et du simulateur."],
     credits: ["Crédits · Mbolo", "Les polices, articles et logiciels utilisés par Mbolo."],
   },
   en: {
-    home: ["Mbolo · a replicated key-value store in Rust", "Mbolo replicates your data across 3 or 5 nodes with Raft. Tested by 30,000 deterministic simulations and Jepsen-style runs. Watch the real cluster run in your browser."],
-    learn: ["Learn Raft by breaking it · Mbolo", "A hands-on Raft lesson: majorities, elections, partitions, commitment and reads, tested on a real cluster running in your browser."],
+    home: ["Mbolo · a replicated key-value database in Rust", "Mbolo replicates your data across 3 or 5 nodes with Raft. Tested by 30,000 deterministic simulations and Jepsen-style runs. Data is kept in memory and on disk. Simulated demo in your browser."],
+    learn: ["Learn Raft by breaking it · Mbolo", "A hands-on Raft lesson: majorities, elections, partitions, commitment and reads, tested on a simulated cluster in your browser."],
     docs: ["Documentation · Mbolo", "Install Mbolo, start a cluster, mbolo-cli commands, mbolo-node and simulator options."],
     credits: ["Credits · Mbolo", "The fonts, papers and software Mbolo uses."],
   },
@@ -113,6 +113,13 @@ const ring = (lang, n) => {
   const label = lang === "fr" ? `Cluster de ${n} nœuds` : `${n}-node cluster`;
   return `<svg class="ring" viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}"><g>${links}</g>${nodes}</svg>`;
 };
+// Still frame of the step-by-step demo: same geometry as src/story.ts.
+const story = (lang) => {
+  const P = [[206, 92], [290, 240], [106, 240]], L = lang === "fr" ? ["suiveur", "vide", "Trois nœuds et un client"] : ["follower", "empty", "Three nodes and a client"];
+  const links = [[0, 1], [1, 2], [0, 2]].map(([a, b]) => `<line class="link" x1="${P[a][0]}" y1="${P[a][1]}" x2="${P[b][0]}" y2="${P[b][1]}"/>`).join("");
+  const nodes = P.map(([x, y], i) => `<g class="node" data-role="follower" transform="translate(${x} ${y})"><circle class="body" r="30"/><text class="id" y="6">N${i + 1}</text><text class="role" y="${i ? 49 : -42}">${L[0]}</text><g class="chip" data-state="empty" transform="translate(0 ${i ? 70 : -76})"><rect x="-64" y="-14" width="128" height="28" rx="7"/><text y="5">${L[1]}</text></g></g>`).join("");
+  return `<svg class="ring story" viewBox="0 0 360 340" role="img" aria-label="${L[2]}">${links}<g class="client" transform="translate(46 92)"><rect x="-32" y="-18" width="64" height="36" rx="8"/><text y="5">client</text></g>${nodes}</svg>`;
+};
 const logRows = (n) => Array.from({ length: n }, (_, i) => `<div class="log-row"><span class="who">N${i + 1}</span><span class="cells"></span><span class="ci"></span></div>`).join("");
 
 // The quick start transcript, recorded for real by scripts/quickstart.sh.
@@ -141,6 +148,7 @@ for (const lang of ["fr", "en"]) {
       .replace(/\{\{downloads\}\}/g, () => downloads(lang))
       .replace(/\{\{qs:(\d)\}\}/g, (_, k) => transcript(lang, k))
       .replace(/\{\{ring:(\d)\}\}/g, (_, k) => ring(lang, +k))
+      .replace(/\{\{story\}\}/g, () => story(lang))
       .replace(/\{\{logrows:(\d)\}\}/g, (_, k) => logRows(+k))
       .replace(/\{\{cargo\}\}/g, () => cargoInstall(lang))
       .replace(/\{\{stat:(\w+)\}\}/g, (_, k) => {

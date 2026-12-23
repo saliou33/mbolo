@@ -22,7 +22,7 @@
 <details class="predict"><summary><strong>Votre pronostic.</strong> Le nœud dont l’horloge va le plus vite gagne-t-il toujours&#8239;?</summary>
 <p>Non. Un nœud ne vote que pour un candidat dont le journal est au moins aussi à jour que le sien. Un nœud rapide mais en retard ne récolte que des refus. C’est cette règle qui garantit que le gagnant a déjà toutes les entrées validées. Les tests de Mbolo la retirent exprès (<code>--bug skip-log-check</code>)&#8239;: des données validées disparaissent alors dans plus de la moitié des simulations.</p>
 </details>
-<div class="try"><h3>À tester</h3><p>Passez en vitesse ×0,02, appuyez sur <em>Arrêter le leader</em> et suivez les demandes de vote. Notez le mandat affiché au-dessus de chaque nœud, avant et après.</p></div>
+<div class="try"><h3>À tester</h3><p>Appuyez sur <em>Arrêter le leader</em> et suivez les demandes de vote. Notez le mandat affiché au-dessus de chaque nœud, avant et après.</p></div>
 
 <h2 id="partition">3. Un leader coupé du reste</h2>
 <details class="predict"><summary><strong>Votre pronostic.</strong> On isole le leader. Il n’est pas tombé. Continue-t-il d’accepter des écritures&#8239;?</summary>
@@ -80,7 +80,7 @@
 <button class="btn btn-ghost" type="button" data-act="heal" disabled>Réparer le réseau</button>
 </div>
 <div class="viz-controls">
-<span class="seg" role="group" aria-label="Vitesse"><button type="button" data-speed="0.02" aria-pressed="false">×0,02</button><button type="button" data-speed="0.1" aria-pressed="true">×0,1</button><button type="button" data-speed="0.5" aria-pressed="false">×0,5</button></span>
+<span class="seg" role="group" aria-label="Vitesse"><button type="button" data-speed="0.02" aria-pressed="true">×0,02</button><button type="button" data-speed="0.1" aria-pressed="false">×0,1</button><button type="button" data-speed="0.5" aria-pressed="false">×0,5</button></span>
 <button class="btn btn-ghost" type="button" data-act="playpause" aria-pressed="false">Lecture</button>
 <button class="btn btn-ghost" type="button" data-act="check">Vérifier l’historique</button>
 <span class="viz-check" aria-live="polite"></span>

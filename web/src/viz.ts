@@ -3,7 +3,7 @@
 // draws what the simulator reports and forwards the visitor's faults.
 import wasmUrl from "./wasm/mbolo_viz.wasm?url";
 
-type Exports = {
+export type Exports = {
   memory: WebAssembly.Memory;
   out_ptr(): number;
   sim_new(slot: number, mode: number, seed: number): number;
@@ -14,6 +14,8 @@ type Exports = {
   sim_heal(slot: number): void;
   sim_check(slot: number): number;
   sim_finish(slot: number): number;
+  in_buf(len: number): number;
+  sim_put(slot: number, klen: number): number;
 };
 type NodeView = {
   id: number; up: boolean; role: string; term: number; leader: number | null;
@@ -25,7 +27,7 @@ type Rec =
   | { t: "l"; from: number; to: number; at: number }
   | { t: "f"; at: number; what: string }
   | { t: "o"; at: number; node: number; op: string; res: string };
-type Frame = {
+export type Frame = {
   now: number; nodes: NodeView[]; recs: Rec[]; blocked: [number, number][];
   stats: { ops: number; elections: number; crashes: number; partitions: number; messages: number };
   failure: string | null; done: boolean;
@@ -33,7 +35,7 @@ type Frame = {
 type Info = { seed: number; nodes: number; duration_ms: number; faults_end_ms: number };
 
 let wasm: Promise<Exports> | null = null;
-function load(): Promise<Exports> {
+export function load(): Promise<Exports> {
   if (!wasm) {
     wasm = (async () => {
       const res = fetch(wasmUrl);
@@ -50,7 +52,7 @@ function load(): Promise<Exports> {
   return wasm;
 }
 const dec = new TextDecoder();
-function read<T>(e: Exports, n: number): T {
+export function read<T>(e: Exports, n: number): T {
   return JSON.parse(dec.decode(new Uint8Array(e.memory.buffer, e.out_ptr(), n))) as T;
 }
 
@@ -130,7 +132,7 @@ function enText(s: string) {
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const W = 560, H = 330, R = 30;
-function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}): SVGElementTagNameMap[K] {
+export function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}): SVGElementTagNameMap[K] {
   const e = document.createElementNS(SVGNS, tag);
   for (const k in attrs) e.setAttribute(k, String(attrs[k]));
   return e;
@@ -431,10 +433,12 @@ function now() { return performance.now(); }
 // ---- the hero playground --------------------------------------------------
 export class Playground extends Cluster {
   constructor(root: HTMLElement) {
-    super(root, 0, 0, 7, 0.1);
+    super(root, 0, 0, 7, 0.02);
   }
   async init() {
     await this.start(true);
+    // At this speed the first election is a long wait on an idle screen: skip it.
+    while (this.leaderId() == null && this.simMs < 2000) this.step(5);
     const act = (a: string, fn: () => void) => this.q<HTMLButtonElement>(`[data-act=${a}]`)?.addEventListener("click", () => { fn(); this.refresh(); });
     act("stop", () => {
       const id = this.target();

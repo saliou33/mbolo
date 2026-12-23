@@ -14,6 +14,7 @@ use std::cell::RefCell;
 thread_local! {
     // Two independent clusters: slot 0 (the playground), slot 1 (seed replay).
     static SIM: RefCell<[Option<Sim>; 2]> = const { RefCell::new([None, None]) };
+    static IN: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static FINAL: RefCell<[Option<String>; 2]> = const { RefCell::new([None, None]) };
 }
@@ -54,24 +55,37 @@ fn playground(seed: u64) -> SimConfig {
     c
 }
 
+/// The step-by-step demo at the top of the home page: 3 nodes, one client
+/// that writes only when the page says so, no random faults.
+fn story(seed: u64) -> SimConfig {
+    let mut c = playground(seed);
+    c.nodes = 3;
+    c.clients = 1;
+    c.manual_clients = true;
+    c.snapshot_every = 10_000;
+    c
+}
+
 /// mode 0: playground; mode 1: replay test seed `seed` exactly as
-/// `mbolo-sim --seed N` runs it (random faults included).
+/// `mbolo-sim --seed N` runs it (random faults included); mode 2: story.
 #[unsafe(no_mangle)]
 pub extern "C" fn sim_new(slot: usize, mode: u32, seed: f64) -> u32 {
     let slot = slot.min(1);
     let seed = seed as u64;
-    let cfg = if mode == 0 {
-        playground(seed)
-    } else {
-        let mut c = SimConfig::new(seed);
-        c.record = true;
-        c
+    let cfg = match mode {
+        0 => playground(seed),
+        2 => story(seed),
+        _ => {
+            let mut c = SimConfig::new(seed);
+            c.record = true;
+            c
+        }
     };
     let info = json!({
         "seed": seed,
         "nodes": cfg.nodes,
-        "duration_ms": if mode == 0 { 0 } else { cfg.duration / MS },
-        "faults_end_ms": if mode == 0 { 0 } else { (cfg.duration - cfg.quiet) / MS },
+        "duration_ms": if mode != 1 { 0 } else { cfg.duration / MS },
+        "faults_end_ms": if mode != 1 { 0 } else { (cfg.duration - cfg.quiet) / MS },
         "latency_ms": [cfg.latency.0 as f64 / MS as f64, cfg.latency.1 as f64 / MS as f64],
         "drop": cfg.drop,
     });
@@ -136,6 +150,31 @@ pub extern "C" fn sim_isolate(slot: usize, id: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn sim_heal(slot: usize) {
     with_sim(slot, |s| s.heal())
+}
+
+/// A buffer of `len` bytes for the page to write text into.
+#[unsafe(no_mangle)]
+pub extern "C" fn in_buf(len: usize) -> *mut u8 {
+    IN.with(|b| {
+        let mut b = b.borrow_mut();
+        b.clear();
+        b.resize(len, 0);
+        b.as_mut_ptr()
+    })
+}
+
+/// The client writes a key: `in_buf` holds the key (`klen` bytes), then the
+/// value. Returns 1 when the write was sent.
+#[unsafe(no_mangle)]
+pub extern "C" fn sim_put(slot: usize, klen: usize) -> u32 {
+    let text = IN.with(|b| b.borrow().clone());
+    let (k, v) = text.split_at(klen.min(text.len()));
+    let (k, v) = (String::from_utf8_lossy(k), String::from_utf8_lossy(v));
+    let mut sent = false;
+    with_sim(slot, |s| {
+        sent = s.client_put(k.into_owned(), v.into_owned())
+    });
+    sent as u32
 }
 
 /// Linearizability check of every client operation so far.

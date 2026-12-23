@@ -103,6 +103,11 @@ impl StateMachine {
         bincode::deserialize(data).expect("valid snapshot")
     }
 
+    /// Every key and value, in key order.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.data.iter()
+    }
+
     pub fn len(&self) -> usize {
         self.data.len()
     }

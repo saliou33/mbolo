@@ -29,11 +29,18 @@ Scale: 76/46/28/21/17/15/13.
 (16 for cards), one border language (1px `--line`), no shadows except the
 visualizer card.
 
-**Motion.** Reveal on scroll once (12px, 500ms ease-out); message dots in the
-visualizer move at simulated speed (min ~140ms on screen). Reduced motion: the
-playground does not autoplay (Play button), reveals are off.
+**First screen.** It has to answer "what is this?" before anything else: a
+server you install, what it is for, data in memory and on disk, Raft written
+here, the page is only a simulation, what it is not.
 
-**Distinctive element.** The visualizer: `src/viz.ts` drives `web/viz` (the
+**Motion.** Reveal on scroll once (12px, 500ms ease-out). The home demo
+(`src/story.ts`) is 8 captioned steps of about 7 s: caption first, then the
+messages (about 2 s each), then a hold on the result. It plays once, with Pause,
+Back and Next. Reduced motion: no playback, each press shows the step's result.
+The lesson's playground starts at x0.02.
+
+**Distinctive element.** The visualizer: `src/story.ts` (home demo) and
+`src/viz.ts` (lesson playground, seed replay) drive `web/viz` (the
 `mbolo` crate's `Sim` compiled to wasm32, 128 KB gzip, lazy after load + idle).
 Still frame = static SVG ring rendered by gen-pages.
 
