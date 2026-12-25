@@ -385,7 +385,7 @@ export class Cluster {
     const cut = new Set(f.blocked.map(([a, b]) => (a < b ? `${a}-${b}` : `${b}-${a}`)));
     for (const [k, l] of this.linkEls) l.setAttribute("class", cut.has(k) ? "link cut" : "link");
     const clock = this.q(".viz-clock");
-    if (clock) clock.textContent = `${T.t} = ${fmtSec(f.now)} · ${fmtInt(f.stats.ops)} ${T.ops}`;
+    if (clock) clock.textContent = `${T.t} = ${fmtSec(f.now)}, ${fmtInt(f.stats.ops)} ${T.ops}`;
     this.renderControls();
   }
 
@@ -556,7 +556,7 @@ export class Replay extends Cluster {
     const v = this.q(".verdict")!;
     v.hidden = false;
     v.classList.toggle("bad", !!r.failure);
-    v.innerHTML = `<div><strong></strong></div><div class="muted">${T.fp} <code>${r.fingerprint}</code> · ${T.same} <code>mbolo-sim --seed ${r.seed}</code></div>`;
+    v.innerHTML = `<div><strong></strong></div><div class="muted">${T.fp} <code>${r.fingerprint}</code>, ${T.same} <code>mbolo-sim --seed ${r.seed}</code></div>`;
     v.querySelector("strong")!.textContent = r.failure ? T.bad(r.seed, r.failure) : T.ok(r.seed, r.stats.ops_ok);
     const b = this.q<HTMLButtonElement>("[data-act=playpause]");
     if (b) b.disabled = true;

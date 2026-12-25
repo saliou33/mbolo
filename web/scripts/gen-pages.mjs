@@ -15,16 +15,16 @@ const ROUTES = {
 };
 const META = {
   fr: {
-    home: ["Mbolo · une base de données clé-valeur répliquée, en Rust", "Mbolo réplique vos données sur 3 ou 5 nœuds avec Raft. Testé par 30 000 simulations déterministes et des runs façon Jepsen. Les données sont gardées en mémoire et sur le disque. Démo simulée dans votre navigateur."],
-    learn: ["Comprendre Raft en le cassant · Mbolo", "Une leçon interactive sur Raft : majorité, élections, partitions, validation et lectures, à tester sur un cluster simulé dans votre navigateur."],
-    docs: ["Documentation · Mbolo", "Installer Mbolo, lancer un cluster, les commandes de mbolo-cli, les options de mbolo-node et du simulateur."],
-    credits: ["Crédits · Mbolo", "Les polices, articles et logiciels utilisés par Mbolo."],
+    home: ["Mbolo, une base de données clé-valeur répliquée, en Rust", "Mbolo réplique vos données sur 3 ou 5 nœuds avec Raft. Testé par 30 000 simulations déterministes et des runs façon Jepsen. Les données sont gardées en mémoire et sur le disque. Démo simulée dans votre navigateur."],
+    learn: ["Comprendre Raft en le cassant, Mbolo", "Une leçon interactive sur Raft : majorité, élections, partitions, validation et lectures, à tester sur un cluster simulé dans votre navigateur."],
+    docs: ["Documentation, Mbolo", "Installer Mbolo, lancer un cluster, les commandes de mbolo-cli, les options de mbolo-node et du simulateur."],
+    credits: ["Crédits, Mbolo", "Les polices, articles et logiciels utilisés par Mbolo."],
   },
   en: {
-    home: ["Mbolo · a replicated key-value database in Rust", "Mbolo replicates your data across 3 or 5 nodes with Raft. Tested by 30,000 deterministic simulations and Jepsen-style runs. Data is kept in memory and on disk. Simulated demo in your browser."],
-    learn: ["Learn Raft by breaking it · Mbolo", "A hands-on Raft lesson: majorities, elections, partitions, commitment and reads, tested on a simulated cluster in your browser."],
-    docs: ["Documentation · Mbolo", "Install Mbolo, start a cluster, mbolo-cli commands, mbolo-node and simulator options."],
-    credits: ["Credits · Mbolo", "The fonts, papers and software Mbolo uses."],
+    home: ["Mbolo, a replicated key-value database in Rust", "Mbolo replicates your data across 3 or 5 nodes with Raft. Tested by 30,000 deterministic simulations and Jepsen-style runs. Data is kept in memory and on disk. Simulated demo in your browser."],
+    learn: ["Learn Raft by breaking it, Mbolo", "A hands-on Raft lesson: majorities, elections, partitions, commitment and reads, tested on a simulated cluster in your browser."],
+    docs: ["Documentation, Mbolo", "Install Mbolo, start a cluster, mbolo-cli commands, mbolo-node and simulator options."],
+    credits: ["Credits, Mbolo", "The fonts, papers and software Mbolo uses."],
   },
 };
 const NAV = {
@@ -97,8 +97,8 @@ const theme = `<script>try{var m=localStorage.getItem("mbolo:theme");if(m==="lig
 const foot = (lang, alt) => {
   const r = ROUTES[lang];
   return lang === "fr"
-    ? `<footer class="foot"><div class="wrap"><span>Mbolo ${release.version}, un projet <a href="https://apps.zaleo.dev">Zaleo</a> · <a href="mailto:hello@zaleo.dev">hello@zaleo.dev</a> · licence MIT</span><nav><a href="${r.learn}">Comprendre Raft</a><a href="${r.docs}">Docs</a><a href="/install.sh">install.sh</a><a href="${r.credits}">Crédits</a><a href="${alt}" hreflang="en">English</a></nav></div></footer>`
-    : `<footer class="foot"><div class="wrap"><span>Mbolo ${release.version}, a <a href="https://apps.zaleo.dev">Zaleo</a> project · <a href="mailto:hello@zaleo.dev">hello@zaleo.dev</a> · MIT licence</span><nav><a href="${r.learn}">Learn Raft</a><a href="${r.docs}">Docs</a><a href="/install.sh">install.sh</a><a href="${r.credits}">Credits</a><a href="${alt}" hreflang="fr">Français</a></nav></div></footer>`;
+    ? `<footer class="foot"><div class="wrap"><span>Mbolo ${release.version}, un projet <a href="https://apps.zaleo.dev">Zaleo</a> | <a href="mailto:hello@zaleo.dev">hello@zaleo.dev</a>, licence MIT</span><nav><a href="${r.learn}">Comprendre Raft</a><a href="${r.docs}">Docs</a><a href="/install.sh">install.sh</a><a href="${r.credits}">Crédits</a><a href="${alt}" hreflang="en">English</a></nav></div></footer>`
+    : `<footer class="foot"><div class="wrap"><span>Mbolo ${release.version}, a <a href="https://apps.zaleo.dev">Zaleo</a> project, <a href="mailto:hello@zaleo.dev">hello@zaleo.dev</a>, MIT licence</span><nav><a href="${r.learn}">Learn Raft</a><a href="${r.docs}">Docs</a><a href="/install.sh">install.sh</a><a href="${r.credits}">Credits</a><a href="${alt}" hreflang="fr">Français</a></nav></div></footer>`;
 };
 
 // Still frame of the visualizer, shown before the WASM simulator loads (and
