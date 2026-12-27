@@ -13,8 +13,7 @@ snapshots to disk; a write is acknowledged once a majority has it on disk. It
 is a project for learning and testing, not a production database: no SQL, no
 HTTP API, no Redis protocol, no encryption or authentication between nodes.
 
-*Mbolo* is Wolof for "together, as a group" (to be checked with a native
-speaker).
+*Mbolo* is Wolof for "together, as a group".
 
 - Raft core as a pure state machine: elections, pre-vote, check-quorum, log
   replication with pipelining, the figure-8 commit rule, snapshots and
@@ -378,12 +377,11 @@ The site at https://mbolo.zaleo.dev lives in `web/` (Vite, FR at `/`, EN at
   start with the installed binaries and records the transcript.
 - **Releases.** Push a `vX.Y.Z` tag: `.github/workflows/release.yml` builds
   static Linux (musl, x86_64 and aarch64 via cargo-zigbuild) and macOS (arm64,
-  x86_64) archives with `SHA256SUMS` and attaches them to the private GitHub
+  x86_64) archives with `SHA256SUMS` and attaches them to the GitHub
   release. Then `scripts/publish_release.sh vX.Y.Z` copies them to
   `assets.zaleo.dev/mbolo/X.Y.Z/` (R2 bucket `zaleo-assets`) and writes
   `web/src/release.json`; bump `version` in Cargo.toml first, and commit the
   JSON so the site and `install.sh` point at the new version.
-- **Hosting.** Coolify on vps2, app `mbolo-web` (uuid `8jirellwuwvoola1xldll8si`,
-  root `Dockerfile` -> nginx, `deploy/nginx.conf`), deployed on every push to
-  master; Cloudflare proxied DNS.
+- **Hosting.** The root `Dockerfile` builds the site and serves it with nginx
+  (`deploy/nginx.conf`); every push to master deploys it.
 

@@ -1,5 +1,5 @@
 # Release binaries for mbolo-node, mbolo-cli and mbolo-sim.
-# Runs on a v* tag (or by hand). The artifacts are attached to the (private)
+# Runs on a v* tag (or by hand). The artifacts are attached to the
 # GitHub release; scripts/publish_release.sh then copies them to
 # assets.zaleo.dev/mbolo/<version>/ where the install script fetches them.
 name: release
